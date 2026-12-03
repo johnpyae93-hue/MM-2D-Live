@@ -49,22 +49,33 @@ jobs:
       - name: Integrate Start.io SDK and AndroidAds bridge
         run: |
           python3 - <<'EOF'
-          import os
+          import os, re
 
           APP_ID = "211322233"
+          VARS_PATH = "android/variables.gradle"
           GRADLE_PATH = "android/app/build.gradle"
           MANIFEST_PATH = "android/app/src/main/AndroidManifest.xml"
           MAIN_JAVA = "android/app/src/main/java/com/johnp/mm2dlive/MainActivity.java"
 
+          if os.path.exists(VARS_PATH):
+              with open(VARS_PATH, "r", encoding="utf-8") as f:
+                  v = f.read()
+              v = re.sub(r"compileSdkVersion\s*=\s*\d+", "compileSdkVersion = 36", v)
+              v = re.sub(r"targetSdkVersion\s*=\s*\d+", "targetSdkVersion = 36", v)
+              with open(VARS_PATH, "w", encoding="utf-8") as f:
+                  f.write(v)
+
           if os.path.exists(GRADLE_PATH):
               with open(GRADLE_PATH, "r", encoding="utf-8") as f:
                   g = f.read()
+              g = re.sub(r"compileSdk\s+\d+", "compileSdk 36", g)
+              g = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 36", g)
               dep_line = "    implementation 'com.startapp:inapp-sdk:5.+'"
               if "com.startapp:inapp-sdk" not in g:
                   if "dependencies {" in g:
                       g = g.replace("dependencies {", "dependencies {\n" + dep_line, 1)
-                  with open(GRADLE_PATH, "w", encoding="utf-8") as f:
-                      f.write(g)
+              with open(GRADLE_PATH, "w", encoding="utf-8") as f:
+                  f.write(g)
 
           if os.path.exists(MANIFEST_PATH):
               with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
@@ -169,7 +180,7 @@ jobs:
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
               f.write("\n".join(lines).strip() + "\n")
-          print("Patched build.gradle, AndroidManifest.xml and MainActivity.java with Start.io App ID:", APP_ID)
+          print("Patched SDK 36, build.gradle, AndroidManifest.xml and MainActivity.java with Start.io App ID:", APP_ID)
           EOF
 
       - name: Apply root icon.png to Android mipmap folders
