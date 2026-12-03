@@ -1,0 +1,8 @@
+{
+  "appId": "com.johnp.mm2dlive",
+  "appName": "2D Live",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
