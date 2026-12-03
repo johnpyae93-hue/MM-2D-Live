@@ -69,19 +69,22 @@ jobs:
 
           import android.graphics.Color;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.view.Gravity;
           import android.view.ViewGroup;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
           import android.widget.FrameLayout;
           import com.getcapacitor.BridgeActivity;
+          import com.startapp.sdk.ads.banner.Banner;
           import com.startapp.sdk.adsbase.StartAppAd;
           import com.startapp.sdk.adsbase.StartAppSDK;
-          import com.startapp.sdk.ads.banner.Banner;
 
           public class MainActivity extends BridgeActivity {{
               private FrameLayout bannerContainer;
               private Banner startAppBanner;
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
               @Override
               public void onCreate(Bundle savedInstanceState) {{
@@ -91,11 +94,16 @@ jobs:
                   StartAppAd.disableSplash();
 
                   setupBannerContainer();
+                  attachAdsBridgeWhenReady(0);
+              }}
 
+              private void attachAdsBridgeWhenReady(int attempt) {{
                   WebView webView = getBridge() != null ? getBridge().getWebView() : null;
                   if (webView != null) {{
                       webView.getSettings().setJavaScriptEnabled(true);
                       webView.addJavascriptInterface(new AndroidAdsBridge(), "AndroidAds");
+                  }} else if (attempt < 20) {{
+                      mainHandler.postDelayed(() -> attachAdsBridgeWhenReady(attempt + 1), 250);
                   }}
               }}
 
