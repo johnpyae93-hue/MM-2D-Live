@@ -521,3 +521,7 @@ document.addEventListener("DOMContentLoaded", () => {
   fetchLiveData();
   setInterval(fetchLiveData, POLL_INTERVAL_MS);
 });
+
+window.addEventListener("load", () => {
+  try { initAds(); } catch {}
+});
