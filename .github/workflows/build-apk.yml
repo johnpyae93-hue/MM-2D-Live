@@ -113,10 +113,13 @@ jobs:
           import com.startapp.sdk.ads.banner.Banner;
           import com.startapp.sdk.adsbase.StartAppAd;
           import com.startapp.sdk.adsbase.StartAppSDK;
+          import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 
           public class MainActivity extends BridgeActivity {{
               private FrameLayout bannerContainer;
               private Banner startAppBanner;
+              private StartAppAd interstitialAd;
+              private boolean pendingInterstitial = false;
               private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
               @Override
@@ -124,10 +127,34 @@ jobs:
                   super.onCreate(savedInstanceState);
 
                   StartAppSDK.init(this, "{APP_ID}", false);
+                  StartAppSDK.setTestAdsEnabled(true);
                   StartAppAd.disableSplash();
+
+                  interstitialAd = new StartAppAd(this);
+                  preloadInterstitial();
 
                   setupBannerContainer();
                   attachAdsBridgeWhenReady(0);
+              }}
+
+              private void preloadInterstitial() {{
+                  if (interstitialAd == null) interstitialAd = new StartAppAd(this);
+                  try {{
+                      interstitialAd.loadAd(new AdEventListener() {{
+                          @Override
+                          public void onReceiveAd(com.startapp.sdk.adsbase.Ad ad) {{
+                              if (pendingInterstitial) {{
+                                  pendingInterstitial = false;
+                                  interstitialAd.showAd();
+                              }}
+                          }}
+
+                          @Override
+                          public void onFailedToReceiveAd(com.startapp.sdk.adsbase.Ad ad) {{
+                              pendingInterstitial = false;
+                          }}
+                      }});
+                  }} catch (Exception ignored) {{}}
               }}
 
               private void attachAdsBridgeWhenReady(int attempt) {{
@@ -135,7 +162,7 @@ jobs:
                   if (webView != null) {{
                       webView.getSettings().setJavaScriptEnabled(true);
                       webView.addJavascriptInterface(new AndroidAdsBridge(), "AndroidAds");
-                  }} else if (attempt < 30) {{
+                  }} else if (attempt < 40) {{
                       mainHandler.postDelayed(() -> attachAdsBridgeWhenReady(attempt + 1), 250);
                   }}
               }}
@@ -160,7 +187,13 @@ jobs:
                   public void showInterstitial() {{
                       runOnUiThread(() -> {{
                           try {{
-                              StartAppAd.showAd(MainActivity.this);
+                              if (interstitialAd != null && interstitialAd.isReady()) {{
+                                  interstitialAd.showAd();
+                                  preloadInterstitial();
+                              }} else {{
+                                  pendingInterstitial = true;
+                                  preloadInterstitial();
+                              }}
                           }} catch (Exception ignored) {{}}
                       }});
                   }}
@@ -170,15 +203,17 @@ jobs:
                       runOnUiThread(() -> {{
                           try {{
                               if (bannerContainer == null) setupBannerContainer();
-                              if (bannerContainer != null && startAppBanner == null) {{
-                                  startAppBanner = new Banner(MainActivity.this);
-                                  FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
-                                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                                      FrameLayout.LayoutParams.WRAP_CONTENT,
-                                      Gravity.CENTER
-                                  );
-                                  bannerContainer.removeAllViews();
-                                  bannerContainer.addView(startAppBanner, bParams);
+                              if (bannerContainer != null) {{
+                                  if (startAppBanner == null) {{
+                                      startAppBanner = new Banner(MainActivity.this);
+                                      FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
+                                          FrameLayout.LayoutParams.MATCH_PARENT,
+                                          FrameLayout.LayoutParams.WRAP_CONTENT,
+                                          Gravity.CENTER
+                                      );
+                                      bannerContainer.removeAllViews();
+                                      bannerContainer.addView(startAppBanner, bParams);
+                                  }}
                                   startAppBanner.loadAd();
                                   startAppBanner.showBanner();
                               }}
@@ -192,7 +227,7 @@ jobs:
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
               f.write("\n".join(lines).strip() + "\n")
-          print("Patched minSdk 23, compileSdk 36, build.gradle, AndroidManifest.xml and MainActivity.java with Start.io App ID:", APP_ID)
+          print("Patched Start.io test ads + preload + banner in MainActivity.java with App ID:", APP_ID)
           EOF
 
       - name: Apply root icon.png to Android mipmap folders
