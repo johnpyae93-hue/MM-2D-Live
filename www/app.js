@@ -6,6 +6,21 @@ const LIVE_API_URL = "https://api.thaistock2d.com/live";
 const POLL_INTERVAL_MS = 5000;
 const STORAGE_KEY = "mm_2d_thaistock_records_v2";
 
+// Live မှတ်တမ်းမရှိသေးချိန် အပတ်စဉ်ဘောင်/collapse layout ကို အခုစမ်းကြည့်ရန် true ထားပါ
+const SHOW_DEMO_HISTORY_IF_EMPTY = true;
+
+const DEMO_HISTORY_RECORDS = [
+  { date: "2026-12-03", session: "12:01 PM", num: "72" },
+  { date: "2026-12-02", session: "12:01 PM", num: "92" },
+  { date: "2026-12-02", session: "4:30 PM", num: "48" },
+  { date: "2026-12-01", session: "12:01 PM", num: "88" },
+  { date: "2026-12-01", session: "4:30 PM", num: "34" },
+  { date: "2026-11-27", session: "12:01 PM", num: "19" },
+  { date: "2026-11-27", session: "4:30 PM", num: "65" },
+  { date: "2026-11-26", session: "12:01 PM", num: "04" },
+  { date: "2026-11-26", session: "4:30 PM", num: "81" }
+];
+
 const DREAMS = [
   { keyword: "မြွေ", meaning: "မြွေကိုက် / မြွေတွေ့ / မြွေလိမ်", numbers: ["18", "56", "81"] },
   { keyword: "ငါး", meaning: "ငါးဖမ်း / ငါးအုပ်တွေ့ / ငါးကြီး", numbers: ["12", "42", "72"] },
@@ -115,7 +130,7 @@ function upsertRecord(dateStr, sessionLabel, numVal) {
 }
 
 // ==========================================
-// 3. TABS (DELEGATION SO IT NEVER BREAKS)
+// 3. TABS
 // ==========================================
 function initTabs() {
   document.addEventListener("click", e => {
@@ -276,6 +291,11 @@ async function fetchLiveData() {
 // ==========================================
 // 6. STATS, WEEKLY HISTORY & DREAMS
 // ==========================================
+function getEffectiveHistoryRecords() {
+  if (records.length > 0) return records;
+  return SHOW_DEMO_HISTORY_IF_EMPTY ? DEMO_HISTORY_RECORDS : [];
+}
+
 function renderStats() {
   const pill = document.getElementById("record-count-pill");
   const container = document.getElementById("stats-content");
@@ -333,11 +353,12 @@ function renderHistory() {
   const listEl = document.getElementById("history-list");
   if (!listEl) return;
 
+  const sourceRecords = getEffectiveHistoryRecords();
   const yVal = document.getElementById("filter-year")?.value || "ALL";
   const mVal = document.getElementById("filter-month")?.value || "ALL";
   const dVal = document.getElementById("filter-date")?.value || "";
 
-  const filtered = records.filter(r => {
+  const filtered = sourceRecords.filter(r => {
     const [ry, rm] = r.date.split("-");
     if (yVal !== "ALL" && ry !== yVal) return false;
     if (mVal !== "ALL" && rm !== mVal) return false;
@@ -446,7 +467,8 @@ function populateYears() {
   const yearSel = document.getElementById("filter-year");
   if (!yearSel) return;
   const currentVal = yearSel.value || "ALL";
-  const years = new Set(records.map(r => r.date.slice(0, 4)));
+  const sourceRecords = getEffectiveHistoryRecords();
+  const years = new Set(sourceRecords.map(r => r.date.slice(0, 4)));
   years.add(new Date().toISOString().slice(0, 4));
   const sorted = [...years].sort((a, b) => b.localeCompare(a));
   yearSel.innerHTML =
