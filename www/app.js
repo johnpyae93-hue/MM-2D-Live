@@ -2,14 +2,9 @@
 // 1. CONFIGURATION
 // ==========================================
 const MIN_RECORDS_FOR_STATS = 10;
-
-// Thai Stock 2D Live Endpoint
 const LIVE_API_URL = "https://api.thaistock2d.com/live";
-const HISTORY_API_URL = "";
-
-const API_KEY = "";
 const POLL_INTERVAL_MS = 5000;
-const STORAGE_KEY = "mm_2d_thaistock_records_v1";
+const STORAGE_KEY = "mm_2d_thaistock_records_v2";
 
 const DREAMS = [
   { keyword: "မြွေ", meaning: "မြွေကိုက် / မြွေတွေ့ / မြွေလိမ်", numbers: ["18", "56", "81"] },
@@ -65,12 +60,20 @@ const DREAMS = [
 ];
 
 // ==========================================
-// 2. STATE & STORAGE (API DATA ONLY)
+// 2. HELPERS & STORAGE
 // ==========================================
+function normalize2D(val) {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  if (/^[0-9]{2}$/.test(s)) return s;
+  if (/^[0-9]$/.test(s)) return `0${s}`;
+  return null;
+}
+
 function loadRecords() {
-  const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) return [];
   try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -79,16 +82,20 @@ function loadRecords() {
 }
 
 function saveRecords(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {}
 }
 
-function normalize2D(val) {
-  if (val === null || val === undefined) return null;
-  const s = String(val).trim();
-  if (/^[0-9]{2}$/.test(s)) return s;
-  if (/^[0-9]$/.test(s)) return `0${s}`;
-  return null;
-}
+let records = loadRecords();
+const collapsedWeeks = {};
+let currentLiveState = {
+  live: "--",
+  date: new Date().toISOString().slice(0, 10),
+  updatedAt: "--:--:--",
+  res1201: "--",
+  res1630: "--"
+};
 
 function upsertRecord(dateStr, sessionLabel, numVal) {
   const cleanNum = normalize2D(numVal);
@@ -107,41 +114,149 @@ function upsertRecord(dateStr, sessionLabel, numVal) {
   return true;
 }
 
-let records = loadRecords();
-let currentLiveState = {
-  live: "--",
-  date: new Date().toISOString().slice(0, 10),
-  updatedAt: "--:--:--",
-  res1201: "--",
-  res1630: "--"
-};
+// ==========================================
+// 3. TABS (ALWAYS ATTACH FIRST)
+// ==========================================
+function initTabs() {
+  const buttons = document.querySelectorAll(".tab-btn");
+  const panels = document.querySelectorAll(".tab-panel");
 
-// Track collapsed state per week key (expanded by default)
-const collapsedWeeks = {};
+  buttons.forEach(btn => {
+    btn.addEventListener("click", () => {
+      const targetId = `tab-${btn.dataset.tab}`;
+      buttons.forEach(b => b.classList.remove("active"));
+      panels.forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
 
-function buildHeaders() {
-  const headers = { "Accept": "application/json" };
-  if (API_KEY && API_KEY.trim()) {
-    headers["Authorization"] = `Bearer ${API_KEY.trim()}`; headers["x-api-key"] = API_KEY.trim(); } return headers; }  // ========================================== // 3. AD BRIDGE HOOKS (LAUNCH INTERSTITIAL + BANNER) // ========================================== let hasShownLaunchInterstitial = false;  function showBannerAd() { if (window.AndroidAds && typeof window.AndroidAds.showBanner === "function") { window.AndroidAds.showBanner(); } }  function showLaunchInterstitialOnce() { if (hasShownLaunchInterstitial) return; hasShownLaunchInterstitial = true;  if (window.AndroidAds && typeof window.AndroidAds.showInterstitial === "function") { window.AndroidAds.showInterstitial(); return; } const modal = document.getElementById("interstitial-modal"); const msg = document.getElementById("interstitial-msg"); if (modal && msg) { msg.textContent = "App စတင်ဖွင့်လှစ်နေပါသည်။"; modal.classList.remove("hidden"); } }  const closeModalBtn = document.getElementById("close-modal-btn"); if (closeModalBtn) { closeModalBtn.addEventListener("click", () => { const modal = document.getElementById("interstitial-modal"); if (modal) modal.classList.add("hidden"); }); }  function hideRefreshButtonIfPresent() { const refreshBtn = document.getElementById("refresh-btn"); if (refreshBtn) { refreshBtn.style.display = "none"; } }  // ========================================== // 4. FETCH LIVE DATA & SAVE VALID RESULTS // ========================================== function pickFromListByTime(list, hourPrefix) { if (!Array.isArray(list)) return null; for (const row of list) { if (!row \vert{}\vert{} typeof row !== "object") continue; const t = String(row.time ?? row.updated_at ?? row.session ?? ""); if (t.includes(hourPrefix)) { const n = normalize2D(row.twod ?? row.result ?? row.value ?? row["2d"]); if (n) return n; } } return null; }  function extractLiveFields(payload) { const root = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data) ? payload.data : payload?.live && typeof payload.live === "object" && !Array.isArray(payload.live) ? payload.live : payload \vert{}\vert{} {};  const liveCandidate = root.live ?? root.twod ?? root.result ?? root.current ?? root.value ?? root["2d"] ?? null;  const listSource = Array.isArray(payload?.result) ? payload.result : Array.isArray(payload?.data) ? payload.data : Array.isArray(root.child) ? root.child : [];  const r1201Candidate = root.result_1201 ?? root.twod_1201 ?? root["12:01"] ?? root["12:00"] ?? root.morning ?? pickFromListByTime(listSource, "12:0") ?? null;  const r1630Candidate = root.result_1630 ?? root.twod_1630 ?? root["4:30"] ?? root["16:30"] ?? root.evening ?? pickFromListByTime(listSource, "16:3") ?? pickFromListByTime(listSource, "4:3") ?? null;  const dateRaw = String(root.date ?? root.updated_date ?? root.server_time ?? ""); const dateMatch = dateRaw.match(/\d{4}-\d{2}-\d{2}/); const dateStr = dateMatch ? dateMatch[0] : new Date().toISOString().slice(0, 10);  const timeRaw = String(root.updated_at ?? root.time ?? root.timestamp ?? ""); const timeMatch = timeRaw.match(/\d{2}:\d{2}:\d{2}/); const timeStr = timeMatch ? timeMatch[0] : (timeRaw \vert{}\vert{} new Date().toTimeString().slice(0, 8));  return { live: normalize2D(liveCandidate) \vert{}\vert{} "--", date: dateStr, updatedAt: timeStr \vert{}\vert{} "--:--:--", res1201: normalize2D(r1201Candidate) \vert{}\vert{} "--", res1630: normalize2D(r1630Candidate) \vert{}\vert{} "--" }; }  async function fetchLiveData() { const badge = document.getElementById("live-badge"); const subStatus = document.getElementById("sub-status");  try { badge.textContent = "SYNCING"; const res = await fetch(`${LIVE_API_URL}?t=${Date.now()}`, { headers: buildHeaders(), cache: "no-store" }); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const targetPanel = document.getElementById(targetId);
+      if (targetPanel) {
+        targetPanel.classList.add("active");
+      }
+    });
+  });
+}
 
-    const data = await res.json();
-    const parsed = extractLiveFields(data);
+// ==========================================
+// 4. ADS (LAUNCH INTERSTITIAL ONCE + BANNER)
+// ==========================================
+let shownLaunchAd = false;
+
+function initAds() {
+  try {
+    if (window.AndroidAds && typeof window.AndroidAds.showBanner === "function") {
+      window.AndroidAds.showBanner();
+    }
+  } catch {}
+
+  if (!shownLaunchAd) {
+    shownLaunchAd = true;
+    try {
+      if (window.AndroidAds && typeof window.AndroidAds.showInterstitial === "function") {
+        window.AndroidAds.showInterstitial();
+      } else {
+        const modal = document.getElementById("interstitial-modal");
+        if (modal) modal.classList.remove("hidden");
+      }
+    } catch {}
+  }
+
+  const closeBtn = document.getElementById("close-modal-btn");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      const modal = document.getElementById("interstitial-modal");
+      if (modal) modal.classList.add("hidden");
+    });
+  }
+}
+
+// ==========================================
+// 5. LIVE DATA PARSER & FETCHER
+// ==========================================
+function pickSessionFromArray(arr, hourPrefix) {
+  if (!Array.isArray(arr)) return null;
+  for (const item of arr) {
+    if (!item || typeof item !== "object") continue;
+    const label = String(item.time ?? item.updated_at ?? item.session ?? "");
+    if (label.includes(hourPrefix)) {
+      const n = normalize2D(item.twod ?? item.result ?? item.value ?? item["2d"]);
+      if (n) return n;
+    }
+  }
+  return null;
+}
+
+function extractLiveFields(payload) {
+  const obj =
+    payload?.live && typeof payload.live === "object" && !Array.isArray(payload.live)
+      ? payload.live
+      : payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data)
+        ? payload.data
+        : payload && typeof payload === "object"
+          ? payload
+          : {};
+
+  const liveNum = normalize2D(
+    obj.twod ?? obj.live ?? obj.result ?? obj.current ?? obj.value ?? obj["2d"] ?? payload?.live
+  );
+
+  const list = Array.isArray(payload?.result)
+    ? payload.result
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(obj.child)
+        ? obj.child
+        : [];
+
+  const n1201 = normalize2D(
+    obj.result_1201 ?? obj.twod_1201 ?? obj["12:01"] ?? obj["12:00"] ?? pickSessionFromArray(list, "12:0")
+  );
+  const n1630 = normalize2D(
+    obj.result_1630 ?? obj.twod_1630 ?? obj["4:30"] ?? obj["16:30"] ?? pickSessionFromArray(list, "16:3") ?? pickSessionFromArray(list, "4:3")
+  );
+
+  const dateSource = String(obj.date ?? obj.updated_date ?? obj.server_time ?? payload?.server_time ?? "");
+  const dateMatch = dateSource.match(/\d{4}-\d{2}-\d{2}/);
+  const dateStr = dateMatch ? dateMatch[0] : new Date().toISOString().slice(0, 10);
+
+  const timeSource = String(obj.time ?? obj.updated_at ?? obj.timestamp ?? payload?.server_time ?? "");
+  const timeMatch = timeSource.match(/\d{2}:\d{2}:\d{2}/);
+  const timeStr = timeMatch ? timeMatch[0] : (timeSource.trim() || new Date().toTimeString().slice(0, 8));
+
+  return {
+    live: liveNum || "--",
+    date: dateStr,
+    updatedAt: timeStr || "--:--:--",
+    res1201: n1201 || "--",
+    res1630: n1630 || "--"
+  };
+}
+
+async function fetchLiveData() {
+  const badge = document.getElementById("live-badge");
+  const subStatus = document.getElementById("sub-status");
+
+  try {
+    if (badge) badge.textContent = "SYNCING";
+    const resp = await fetch(`${LIVE_API_URL}?_=${Date.now()}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const json = await resp.json();
+    const parsed = extractLiveFields(json);
 
     currentLiveState = {
       ...currentLiveState,
       ...parsed
     };
 
-    let recordsChanged = false;
-    if (parsed.res1201 !== "--") {
-      if (upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
-        recordsChanged = true;
-      }
+    let changed = false;
+    if (parsed.res1201 !== "--" && upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
+      changed = true;
     }
-    if (parsed.res1630 !== "--") {
-      if (upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
-        recordsChanged = true;
-      }
+    if (parsed.res1630 !== "--" && upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
+      changed = true;
     }
 
     const r12 = records.find(r => r.date === currentLiveState.date && r.session === "12:01 PM");
@@ -149,41 +264,248 @@ function buildHeaders() {
     if (r12) currentLiveState.res1201 = r12.num;
     if (r16) currentLiveState.res1630 = r16.num;
 
-    if (recordsChanged) {
-      saveRecords(records);
-    }
+    if (changed) saveRecords(records);
 
-    badge.textContent = "LIVE";
-    subStatus.textContent = `ThaiStock2D Connected (${currentLiveState.date})`; } catch (err) { badge.textContent = "OFFLINE"; subStatus.textContent = "ThaiStock2D သို့ ချိတ်ဆက်၍ မရပါ"; }  renderAll(); }  // ========================================== // 5. HOT & COLD 5 NUMBERS (BLANK UNTIL READY) // ========================================== function renderHotColdStats(allRecords) { const countPill = document.getElementById("record-count-pill"); const statsContainer = document.getElementById("stats-content"); if (countPill) { countPill.textContent = `${allRecords.length} မှတ်တမ်း`;
+    if (badge) badge.textContent = "LIVE";
+    if (subStatus) subStatus.textContent = `ThaiStock2D Connected (${currentLiveState.date})`;
+  } catch {
+    if (badge) badge.textContent = "OFFLINE";
+    if (subStatus) subStatus.textContent = "Live data ချိတ်ဆက်မှု မရပါ";
   }
 
-  if (allRecords.length < MIN_RECORDS_FOR_STATS) {
-    statsContainer.innerHTML = "";
+  renderUI();
+}
+
+// ==========================================
+// 6. STATS, WEEKLY HISTORY & DREAMS
+// ==========================================
+function renderStats() {
+  const pill = document.getElementById("record-count-pill");
+  const container = document.getElementById("stats-content");
+  if (pill) pill.textContent = `${records.length} မှတ်တမ်း`;
+  if (!container) return;
+
+  if (records.length < MIN_RECORDS_FOR_STATS) {
+    container.innerHTML = "";
     return;
   }
 
   const freq = {};
-  for (let i = 0; i < 100; i++) {
-    freq[String(i).padStart(2, "0")] = 0;
-  }
-
-  for (const r of allRecords) {
-    const valid = normalize2D(r.num);
-    if (valid && Object.prototype.hasOwnProperty.call(freq, valid)) {
-      freq[valid] += 1;
-    }
+  for (let i = 0; i < 100; i++) freq[String(i).padStart(2, "0")] = 0;
+  for (const r of records) {
+    const n = normalize2D(r.num);
+    if (n && Object.prototype.hasOwnProperty.call(freq, n)) freq[n] += 1;
   }
 
   const entries = Object.entries(freq);
-  const top5Hot = [...entries]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 5);
+  const hot5 = [...entries].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5);
+  const cold5 = [...entries].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).slice(0, 5);
 
-  const top5Cold = [...entries]
-    .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
-    .slice(0, 5);
-
-  statsContainer.innerHTML = `
+  container.innerHTML = `
     <div class="stats-grid">
       <div class="stat-col">
-        <h4 class
+        <h4 class="hot-title">အထွက်များဆုံး ၅ ခု</h4>
+        <div class="num-chip-list">
+          ${hot5.map(([n, c]) => `<div class="num-chip"><strong>${n}</strong><span>${c} ကြိမ်</span></div>`).join("")}
+        </div>
+      </div>
+      <div class="stat-col">
+        <h4 class="cold-title">အထွက်အနည်းဆုံး ၅ ခု</h4>
+        <div class="num-chip-list">
+          ${cold5.map(([n, c]) => `<div class="num-chip"><strong>${n}</strong><span>${c} ကြိမ်</span></div>`).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function getWeekBucket(dateStr) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+  const day = dt.getUTCDay();
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(dt);
+  mon.setUTCDate(dt.getUTCDate() + diffToMon);
+  const sun = new Date(mon);
+  sun.setUTCDate(mon.getUTCDate() + 6);
+  const fmt = x => x.toISOString().slice(0, 10);
+  return { key: fmt(mon), label: `${fmt(mon)} ~ ${fmt(sun)}` };
+}
+
+function renderHistory() {
+  const listEl = document.getElementById("history-list");
+  if (!listEl) return;
+
+  const yVal = document.getElementById("filter-year")?.value || "ALL";
+  const mVal = document.getElementById("filter-month")?.value || "ALL";
+  const dVal = document.getElementById("filter-date")?.value || "";
+
+  const filtered = records.filter(r => {
+    const [ry, rm] = r.date.split("-");
+    if (yVal !== "ALL" && ry !== yVal) return false;
+    if (mVal !== "ALL" && rm !== mVal) return false;
+    if (dVal && r.date !== dVal) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="subtext">မှတ်တမ်း မရှိသေးပါ။</div>`;
+    return;
+  }
+
+  const byDate = new Map();
+  for (const r of filtered) {
+    if (!byDate.has(r.date)) {
+      byDate.set(r.date, { date: r.date, d1201: "--", d1630: "--" });
+    }
+    const entry = byDate.get(r.date);
+    if (r.session === "12:01 PM") entry.d1201 = r.num;
+    if (r.session === "4:30 PM") entry.d1630 = r.num;
+  }
+
+  const sortedDays = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const weekMap = new Map();
+
+  for (const day of sortedDays) {
+    const wk = getWeekBucket(day.date);
+    if (!weekMap.has(wk.key)) {
+      weekMap.set(wk.key, { key: wk.key, label: wk.label, days: [] });
+    }
+    weekMap.get(wk.key).days.push(day);
+  }
+
+  const weeks = [...weekMap.values()].sort((a, b) => b.key.localeCompare(a.key));
+
+  listEl.innerHTML = weeks
+    .map((wk, idx) => {
+      const isCollapsed = !!collapsedWeeks[wk.key];
+      const tone = idx % 2 === 0 ? "week-card-a" : "week-card-b";
+      return `
+        <div class="week-card ${tone}">
+          <button type="button" class="week-header" data-week="${wk.key}">
+            <span class="week-title">အပတ်စဉ် · ${wk.label}</span>
+            <span class="week-toggle-icon">${isCollapsed ? "▸" : "▾"}</span>
+          </button>
+          <div class="week-body ${isCollapsed ? "hidden" : ""}">
+            <div class="week-col-labels">
+              <span>နေ့စွဲ</span>
+              <span>12:01 PM</span>
+              <span>4:30 PM</span>
+            </div>
+            ${wk.days
+              .map(
+                d => `
+              <div class="day-row">
+                <div class="day-date-left">${d.date}</div>
+                <div class="day-num-slot">${d.d1201}</div>
+                <div class="day-num-slot">${d.d1630}</div>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".week-header").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.week;
+      collapsedWeeks[k] = !collapsedWeeks[k];
+      renderHistory();
+    });
+  });
+}
+
+function renderDreams(query = "") {
+  const listEl = document.getElementById("dream-results");
+  if (!listEl) return;
+  const q = query.trim().toLowerCase();
+  const matches = DREAMS.filter(
+    d =>
+      !q ||
+      d.keyword.toLowerCase().includes(q) ||
+      d.meaning.toLowerCase().includes(q) ||
+      d.numbers.some(n => n.includes(q))
+  );
+
+  listEl.innerHTML = matches
+    .map(
+      d => `
+    <div class="dream-item">
+      <div>
+        <div><strong>${d.keyword}</strong></div>
+        <div class="subtext">${d.meaning}</div>
+      </div>
+      <div class="dream-nums">${d.numbers.join(" / ")}</div>
+    </div>
+  `
+    )
+    .join("");
+}
+
+function populateYears() {
+  const yearSel = document.getElementById("filter-year");
+  if (!yearSel) return;
+  const currentVal = yearSel.value || "ALL";
+  const years = new Set(records.map(r => r.date.slice(0, 4)));
+  years.add(new Date().toISOString().slice(0, 4));
+  const sorted = [...years].sort((a, b) => b.localeCompare(a));
+  yearSel.innerHTML =
+    `<option value="ALL">နှစ်အားလုံး</option>` +
+    sorted.map(y => `<option value="${y}">${y}</option>`).join("");
+  yearSel.value = sorted.includes(currentVal) ? currentVal : "ALL";
+}
+
+function renderUI() {
+  const liveEl = document.getElementById("live-number");
+  const timeEl = document.getElementById("updated-time");
+  const r12El = document.getElementById("res-1201");
+  const r16El = document.getElementById("res-1630");
+
+  if (liveEl) liveEl.textContent = currentLiveState.live;
+  if (timeEl) timeEl.textContent = `နောက်ဆုံးရချိန်: ${currentLiveState.date} ${currentLiveState.updatedAt}`;
+  if (r12El) r12El.textContent = currentLiveState.res1201;
+  if (r16El) r16El.textContent = currentLiveState.res1630;
+
+  populateYears();
+  renderStats();
+  renderHistory();
+}
+
+// ==========================================
+// 7. BOOTSTRAP
+// ==========================================
+document.addEventListener("DOMContentLoaded", () => {
+  initTabs();
+  initAds();
+
+  const dreamInput = document.getElementById("dream-search");
+  if (dreamInput) {
+    dreamInput.addEventListener("input", e => renderDreams(e.target.value));
+  }
+
+  ["filter-year", "filter-month", "filter-date"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", renderHistory);
+  });
+
+  const resetBtn = document.getElementById("clear-filter-btn");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      const y = document.getElementById("filter-year");
+      const m = document.getElementById("filter-month");
+      const d = document.getElementById("filter-date");
+      if (y) y.value = "ALL";
+      if (m) m.value = "ALL";
+      if (d) d.value = "";
+      renderHistory();
+    });
+  }
+
+  renderDreams("");
+  renderUI();
+  fetchLiveData();
+  setInterval(fetchLiveData, POLL_INTERVAL_MS);
+});
