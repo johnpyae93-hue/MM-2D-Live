@@ -115,24 +115,21 @@ function upsertRecord(dateStr, sessionLabel, numVal) {
 }
 
 // ==========================================
-// 3. TABS (ALWAYS ATTACH FIRST)
+// 3. TABS (DELEGATION SO IT NEVER BREAKS)
 // ==========================================
 function initTabs() {
-  const buttons = document.querySelectorAll(".tab-btn");
-  const panels = document.querySelectorAll(".tab-panel");
+  document.addEventListener("click", e => {
+    const btn = e.target.closest(".tab-btn");
+    if (!btn) return;
+    const tabName = btn.dataset.tab;
+    if (!tabName) return;
 
-  buttons.forEach(btn => {
-    btn.addEventListener("click", () => {
-      const targetId = `tab-${btn.dataset.tab}`;
-      buttons.forEach(b => b.classList.remove("active"));
-      panels.forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
 
-      const targetPanel = document.getElementById(targetId);
-      if (targetPanel) {
-        targetPanel.classList.add("active");
-      }
-    });
+    btn.classList.add("active");
+    const panel = document.getElementById(`tab-${tabName}`);
+    if (panel) panel.classList.add("active");
   });
 }
 
@@ -477,9 +474,10 @@ function renderUI() {
 // ==========================================
 // 7. BOOTSTRAP
 // ==========================================
+initTabs();
+
 document.addEventListener("DOMContentLoaded", () => {
-  initTabs();
-  initAds();
+  try { initAds(); } catch {}
 
   const dreamInput = document.getElementById("dream-search");
   if (dreamInput) {
@@ -504,8 +502,8 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  renderDreams("");
-  renderUI();
+  try { renderDreams(""); } catch {}
+  try { renderUI(); } catch {}
   fetchLiveData();
   setInterval(fetchLiveData, POLL_INTERVAL_MS);
 });
