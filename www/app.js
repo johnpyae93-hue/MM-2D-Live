@@ -1,22 +1,16 @@
 // ==========================================
 // 1. CONFIGURATION
 // ==========================================
-// မှတ်တမ်း ဘယ်နှစ်ခု ပြည့်မှ အထွက်များ/နည်း တွက်ပြမလဲ
 const MIN_RECORDS_FOR_STATS = 10;
 
-// SetLive API Endpoints
-const LIVE_API_URL = "https://setlive.myanmarnode.com/api/v1/twod-result-live";
-const HISTORY_API_URL = "https://setlive.myanmarnode.com/api/v1/twod-results";
+// Thai Stock 2D Live Endpoint
+const LIVE_API_URL = "https://api.thaistock2d.com/live";
+const HISTORY_API_URL = "";
 
-// API Key ရှိလျှင် ဒီနေရာတွင် ထည့်ပါ (မရှိလျှင် "" ထားပါ)
 const API_KEY = "";
+const POLL_INTERVAL_MS = 5000;
+const STORAGE_KEY = "mm_2d_thaistock_records_v1";
 
-// Poll interval (ms) - ဥပမာ 10000 = 10s (Free plan rate limit ကို ချိန်ညှိနိုင်ရန်)
-const POLL_INTERVAL_MS = 10000;
-
-const STORAGE_KEY = "mm_2d_setlive_records_v1";
-
-// အိပ်မက် အတိတ်ကောက် ဒေတာ
 const DREAMS = [
   { keyword: "မြွေ", meaning: "မြွေကိုက် / မြွေတွေ့", numbers: ["18", "56", "81"] },
   { keyword: "ငါး", meaning: "ငါးဖမ်း / ငါးအုပ်တွေ့", numbers: ["12", "42", "72"] },
@@ -53,15 +47,6 @@ function normalize2D(val) {
   const s = String(val).trim();
   if (/^[0-9]{2}$/.test(s)) return s;
   if (/^[0-9]$/.test(s)) return `0${s}`;
-  return null;
-}
-
-function normalizeSession(val) {
-  const s = String(val || "").toLowerCase();
-  if (s.includes("12") || s.includes("noon") || s.includes("am")) return "12:01 PM";
-  if (s.includes("4:30") || s.includes("16:30") || s.includes("evening") || s.includes("pm")) {
-    return "4:30 PM";
-  }
   return null;
 }
 
@@ -125,122 +110,106 @@ document.getElementById("close-modal-btn").addEventListener("click", () => {
 });
 
 // ==========================================
-// 4. FETCH LIVE & HISTORY FROM SETLIVE API
+// 4. FETCH LIVE DATA & SAVE VALID RESULTS
 // ==========================================
+function pickFromListByTime(list, hourPrefix) {
+  if (!Array.isArray(list)) return null;
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const t = String(row.time ?? row.updated_at ?? row.session ?? "");
+    if (t.includes(hourPrefix)) {
+      const n = normalize2D(row.twod ?? row.result ?? row.value ?? row["2d"]);
+      if (n) return n;
+    }
+  }
+  return null;
+}
+
 function extractLiveFields(payload) {
   const root = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data)
     ? payload.data
-    : payload || {};
+    : payload?.live && typeof payload.live === "object" && !Array.isArray(payload.live)
+      ? payload.live
+      : payload || {};
 
   const liveCandidate =
-    root.live ?? root.twod ?? root.result ?? root.current ?? root.value ?? null;
+    root.live ?? root.twod ?? root.result ?? root.current ?? root.value ?? root["2d"] ?? null;
+
+  const listSource = Array.isArray(payload?.result)
+    ? payload.result
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(root.child)
+        ? root.child
+        : [];
 
   const r1201Candidate =
-    root.result_1201 ?? root.twod_1201 ?? root["12:01"] ?? root["12:00"] ?? root.morning ?? null;
+    root.result_1201 ??
+    root.twod_1201 ??
+    root["12:01"] ??
+    root["12:00"] ??
+    root.morning ??
+    pickFromListByTime(listSource, "12:0") ??
+    null;
 
   const r1630Candidate =
-    root.result_1630 ?? root.twod_1630 ?? root["4:30"] ?? root["16:30"] ?? root.evening ?? null;
+    root.result_1630 ??
+    root.twod_1630 ??
+    root["4:30"] ??
+    root["16:30"] ??
+    root.evening ??
+    pickFromListByTime(listSource, "16:3") ??
+    pickFromListByTime(listSource, "4:3") ??
+    null;
 
-  const dateCandidate =
-    root.date ?? root.updated_date ?? new Date().toISOString().slice(0, 10);
+  const dateRaw = String(root.date ?? root.updated_date ?? root.server_time ?? "");
+  const dateMatch = dateRaw.match(/\d{4}-\d{2}-\d{2}/);
+  const dateStr = dateMatch ? dateMatch[0] : new Date().toISOString().slice(0, 10);
 
   const timeCandidate =
     root.updated_at ?? root.time ?? root.timestamp ?? new Date().toTimeString().slice(0, 8);
 
   return {
     live: normalize2D(liveCandidate) || "--",
-    date: /^\d{4}-\d{2}-\d{2}$/.test(String(dateCandidate))
-      ? String(dateCandidate)
-      : new Date().toISOString().slice(0, 10),
-    updatedAt: String(timeCandidate),
+    date: dateStr,
+    updatedAt: String(timeCandidate || "--:--:--"),
     res1201: normalize2D(r1201Candidate) || "--",
     res1630: normalize2D(r1630Candidate) || "--"
   };
 }
 
-function ingestHistoryArray(payload) {
-  const arr = Array.isArray(payload)
-    ? payload
-    : Array.isArray(payload?.data)
-      ? payload.data
-      : Array.isArray(payload?.results)
-        ? payload.results
-        : Array.isArray(payload?.history)
-          ? payload.history
-          : [];
-
-  let changed = false;
-
-  for (const item of arr) {
-    if (!item || typeof item !== "object") continue;
-    const itemDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ""))
-      ? String(item.date)
-      : null;
-    if (!itemDate) continue;
-
-    // Item ထဲမှာ session + result ပုံစံဖြစ်လျှင်
-    const sess = normalizeSession(item.session ?? item.time ?? item.round);
-    const singleNum = normalize2D(item.twod ?? item.result ?? item.num ?? item.value);
-    if (sess && singleNum) {
-      if (upsertRecord(itemDate, sess, singleNum)) changed = true;
-    }
-
-    // Item တစ်ခုတည်းမှာ 12:01 နဲ့ 4:30 နှစ်ခုလုံး ပါလျှင်
-    const n1201 = normalize2D(item.result_1201 ?? item.twod_1201 ?? item["12:01"] ?? item["12:00"]);
-    const n1630 = normalize2D(item.result_1630 ?? item.twod_1630 ?? item["4:30"] ?? item["16:30"]);
-    if (n1201 && upsertRecord(itemDate, "12:01 PM", n1201)) changed = true;
-    if (n1630 && upsertRecord(itemDate, "4:30 PM", n1630)) changed = true;
-  }
-
-  return changed;
-}
-
-async function fetchSetLiveData() {
+async function fetchLiveData() {
   const badge = document.getElementById("live-badge");
   const subStatus = document.getElementById("sub-status");
 
   try {
     badge.textContent = "SYNCING";
-    const headers = buildHeaders();
+    const res = await fetch(`${LIVE_API_URL}?t=${Date.now()}`, {
+      headers: buildHeaders(),
+      cache: "no-store"
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-    const [liveRes, histRes] = await Promise.allSettled([
-      fetch(`${LIVE_API_URL}?t=${Date.now()}`, { headers }),
-      fetch(`${HISTORY_API_URL}?t=${Date.now()}`, { headers })
-    ]);
+    const data = await res.json();
+    const parsed = extractLiveFields(data);
 
-    let anySuccess = false;
+    currentLiveState = {
+      ...currentLiveState,
+      ...parsed
+    };
+
     let recordsChanged = false;
-
-    if (liveRes.status === "fulfilled" && liveRes.value.ok) {
-      const liveJson = await liveRes.value.json();
-      const parsedLive = extractLiveFields(liveJson);
-      currentLiveState = {
-        ...currentLiveState,
-        ...parsedLive
-      };
-      anySuccess = true;
-
-      if (parsedLive.res1201 !== "--") {
-        if (upsertRecord(parsedLive.date, "12:01 PM", parsedLive.res1201)) {
-          recordsChanged = true;
-        }
-      }
-      if (parsedLive.res1630 !== "--") {
-        if (upsertRecord(parsedLive.date, "4:30 PM", parsedLive.res1630)) {
-          recordsChanged = true;
-        }
-      }
-    }
-
-    if (histRes.status === "fulfilled" && histRes.value.ok) {
-      const histJson = await histRes.value.json();
-      if (ingestHistoryArray(histJson)) {
+    if (parsed.res1201 !== "--") {
+      if (upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
         recordsChanged = true;
       }
-      anySuccess = true;
+    }
+    if (parsed.res1630 !== "--") {
+      if (upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
+        recordsChanged = true;
+      }
     }
 
-    // လက်ရှိနေ့အတွက် 12:01 / 4:30 မှတ်တမ်းထဲ ရှိပြီးသားဆိုရင် Live card မှာ ပြန်ပြပေးခြင်း
     const r12 = records.find(r => r.date === currentLiveState.date && r.session === "12:01 PM");
     const r16 = records.find(r => r.date === currentLiveState.date && r.session === "4:30 PM");
     if (r12) currentLiveState.res1201 = r12.num;
@@ -250,16 +219,11 @@ async function fetchSetLiveData() {
       saveRecords(records);
     }
 
-    if (anySuccess) {
-      badge.textContent = "LIVE";
-      subStatus.textContent = `SetLive Connected (${currentLiveState.date})`;
-    } else {
-      badge.textContent = "AUTH/ERR";
-      subStatus.textContent = "API Key သို့မဟုတ် Network ကို စစ်ဆေးပါ";
-    }
+    badge.textContent = "LIVE";
+    subStatus.textContent = `ThaiStock2D Connected (${currentLiveState.date})`;
   } catch (err) {
     badge.textContent = "OFFLINE";
-    subStatus.textContent = "SetLive API သို့ ချိတ်ဆက်၍ မရပါ";
+    subStatus.textContent = "ThaiStock2D သို့ ချိတ်ဆက်၍ မရပါ";
   }
 
   renderAll();
@@ -277,7 +241,7 @@ function renderHotColdStats(allRecords) {
     const remaining = MIN_RECORDS_FOR_STATS - allRecords.length;
     statsContainer.innerHTML = `
       <div class="notice-box">
-        မှတ်တမ်းများလာမှသာ အထွက်များ/နည်း ၅ ခုကို တွက်ချက်ပြသပေးပါမည်။<br/>
+        API မှတ်တမ်းများလာမှသာ အထွက်များ/နည်း ၅ ခုကို တွက်ချက်ပြသပေးပါမည်။<br/>
         လက်ရှိ မှတ်တမ်း <strong>${allRecords.length}</strong> ခုသာ ရှိသေးပြီး <strong>${remaining}</strong> ခု ထပ်လိုပါသည်။
       </div>
     `;
@@ -428,8 +392,8 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
 });
 
 document.getElementById("refresh-btn").addEventListener("click", async () => {
-  await fetchSetLiveData();
-  showInterstitialAd("SetLive API မှ အချက်အလက်များကို အပ်ဒိတ်လုပ်ပြီးပါပြီ။");
+  await fetchLiveData();
+  showInterstitialAd("Live 2D အချက်အလက်များကို အပ်ဒိတ်လုပ်ပြီးပါပြီ။");
 });
 
 document.getElementById("filter-year").addEventListener("change", renderHistory);
@@ -457,6 +421,6 @@ document.getElementById("dream-search").addEventListener("input", (e) => {
 
 // Initial load
 renderDreams();
-fetchSetLiveData();
-setInterval(fetchSetLiveData, POLL_INTERVAL_MS);
+fetchLiveData();
+setInterval(fetchLiveData, POLL_INTERVAL_MS);
 showBannerAd();
