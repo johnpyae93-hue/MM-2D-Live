@@ -127,7 +127,7 @@ jobs:
                   super.onCreate(savedInstanceState);
 
                   StartAppSDK.init(this, "{APP_ID}", false);
-                  StartAppSDK.setTestAdsEnabled(true);
+                  StartAppSDK.setTestAdsEnabled(false);
                   StartAppAd.disableSplash();
 
                   interstitialAd = new StartAppAd(this);
@@ -227,7 +227,7 @@ jobs:
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
               f.write("\n".join(lines).strip() + "\n")
-          print("Patched Start.io test ads + preload + banner in MainActivity.java with App ID:", APP_ID)
+          print("Patched Start.io LIVE mode + preload + banner in MainActivity.java with App ID:", APP_ID)
           EOF
 
       - name: Apply root icon.png to Android mipmap folders
