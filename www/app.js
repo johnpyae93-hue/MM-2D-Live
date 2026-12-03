@@ -1,20 +1,27 @@
 // ==========================================
 // 1. CONFIGURATION
 // ==========================================
-// မှတ်တမ်း ဘယ်နှစ်ခု ပြည့်မှ အထွက်များ/နည်း တွက်ပြမလဲ (လိုသလို ပြောင်းပါ)
+// မှတ်တမ်း ဘယ်နှစ်ခု ပြည့်မှ အထွက်များ/နည်း တွက်ပြမလဲ
 const MIN_RECORDS_FOR_STATS = 10;
 
-// Live API URL ရှိရင် ထည့်ပါ (မရှိရင် localStorage ထဲက မှတ်တမ်းနဲ့ အလုပ်လုပ်မယ်)
-const LIVE_API_URL = ""; // ဥပမာ "https://your-worker.workers.dev/2d"
+// SetLive API Endpoints
+const LIVE_API_URL = "https://setlive.myanmarnode.com/api/v1/twod-result-live";
+const HISTORY_API_URL = "https://setlive.myanmarnode.com/api/v1/twod-results";
 
-const STORAGE_KEY = "mm_2d_records_v1";
+// API Key ရှိလျှင် ဒီနေရာတွင် ထည့်ပါ (မရှိလျှင် "" ထားပါ)
+const API_KEY = "";
 
-// အိပ်မက် အတိတ်ကောက် ဒေတာ (လိုသလို ထပ်ထည့်နိုင်သည်)
+// Poll interval (ms) - ဥပမာ 10000 = 10s (Free plan rate limit ကို ချိန်ညှိနိုင်ရန်)
+const POLL_INTERVAL_MS = 10000;
+
+const STORAGE_KEY = "mm_2d_setlive_records_v1";
+
+// အိပ်မက် အတိတ်ကောက် ဒေတာ
 const DREAMS = [
   { keyword: "မြွေ", meaning: "မြွေကိုက် / မြွေတွေ့", numbers: ["18", "56", "81"] },
   { keyword: "ငါး", meaning: "ငါးဖမ်း / ငါးအုပ်တွေ့", numbers: ["12", "42", "72"] },
   { keyword: "ရေ", meaning: "ရေကူး / ရေကြီး / ရေကြည်", numbers: ["04", "24", "64"] },
-  { keyword: "ခွေး", meaning: "ခွေးเห่า / ခွေးကိုက် / ခွေးချစ်", numbers: ["28", "58", "88"] },
+  { keyword: "ခွေး", meaning: "ခွေးဟောင် / ခွေးကိုက် / ခွေးချစ်", numbers: ["28", "58", "88"] },
   { keyword: "ငွေ", meaning: "ငွေရ / ငွေကောက်ရ", numbers: ["36", "63", "96"] },
   { keyword: "အိမ်", meaning: "အိမ်သစ် / အိမ်ဆောက်", numbers: ["14", "41", "74"] },
   { keyword: "သွားကျိုး", meaning: "သွားကျိုး / သွားနုတ်", numbers: ["09", "29", "49"] },
@@ -23,48 +30,79 @@ const DREAMS = [
   { keyword: "သေဆုံး", meaning: "လူသေတွေ့ / အသုဘ", numbers: ["00", "40", "80"] }
 ];
 
-// စမ်းသပ်ရန် အစောပိုင်း မှတ်တမ်းများ (မှတ်တမ်း ၁၀ ခုကျော်အောင် ထည့်ထားသည်)
-const DEFAULT_RECORDS = [
-  { date: "2026-11-18", session: "12:01 PM", num: "24" },
-  { date: "2026-11-18", session: "4:30 PM", num: "79" },
-  { date: "2026-11-19", session: "12:01 PM", num: "24" },
-  { date: "2026-11-19", session: "4:30 PM", num: "15" },
-  { date: "2026-11-20", session: "12:01 PM", num: "24" },
-  { date: "2026-11-24", session: "4:30 PM", num: "68" },
-  { date: "2026-11-25", session: "12:01 PM", num: "91" },
-  { date: "2026-11-25", session: "4:30 PM", num: "24" },
-  { date: "2026-12-01", session: "12:01 PM", num: "52" },
-  { date: "2026-12-01", session: "4:30 PM", num: "24" },
-  { date: "2026-12-02", session: "12:01 PM", num: "38" },
-  { date: "2026-12-03", session: "12:01 PM", num: "85" }
-];
-
 // ==========================================
-// 2. STATE & STORAGE
+// 2. STATE & STORAGE (API DATA ONLY)
 // ==========================================
 function loadRecords() {
   const raw = localStorage.getItem(STORAGE_KEY);
-  if (!raw) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_RECORDS));
-    return [...DEFAULT_RECORDS];
-  }
+  if (!raw) return [];
   try {
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return [...DEFAULT_RECORDS];
+    return [];
   }
 }
 
-function saveRecords(records) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+function saveRecords(list) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+}
+
+function normalize2D(val) {
+  if (val === null || val === undefined) return null;
+  const s = String(val).trim();
+  if (/^[0-9]{2}$/.test(s)) return s;
+  if (/^[0-9]$/.test(s)) return `0${s}`;
+  return null;
+}
+
+function normalizeSession(val) {
+  const s = String(val || "").toLowerCase();
+  if (s.includes("12") || s.includes("noon") || s.includes("am")) return "12:01 PM";
+  if (s.includes("4:30") || s.includes("16:30") || s.includes("evening") || s.includes("pm")) {
+    return "4:30 PM";
+  }
+  return null;
+}
+
+function upsertRecord(dateStr, sessionLabel, numVal) {
+  const cleanNum = normalize2D(numVal);
+  if (!dateStr || !sessionLabel || !cleanNum) return false;
+
+  const idx = records.findIndex(r => r.date === dateStr && r.session === sessionLabel);
+  if (idx >= 0) {
+    if (records[idx].num !== cleanNum) {
+      records[idx] = { ...records[idx], num: cleanNum };
+      return true;
+    }
+    return false;
+  }
+
+  records.push({ date: dateStr, session: sessionLabel, num: cleanNum });
+  return true;
 }
 
 let records = loadRecords();
+let currentLiveState = {
+  live: "--",
+  date: new Date().toISOString().slice(0, 10),
+  updatedAt: "--:--:--",
+  res1201: "--",
+  res1630: "--"
+};
+
+function buildHeaders() {
+  const headers = { "Accept": "application/json" };
+  if (API_KEY && API_KEY.trim()) {
+    headers["Authorization"] = `Bearer ${API_KEY.trim()}`;
+    headers["x-api-key"] = API_KEY.trim();
+  }
+  return headers;
+}
 
 // ==========================================
-// 3. AD BRIDGE HOOKS (Start.io / Native Android)
+// 3. AD BRIDGE HOOKS
 // ==========================================
-// Android Native (Capacitor MainActivity) ဘက်မှ window.AndroidAds interface ချိတ်ထားလျှင် ခေါ်မည်
 function showBannerAd() {
   if (window.AndroidAds && typeof window.AndroidAds.showBanner === "function") {
     window.AndroidAds.showBanner();
@@ -87,47 +125,182 @@ document.getElementById("close-modal-btn").addEventListener("click", () => {
 });
 
 // ==========================================
-// 4. HOT & COLD 5 NUMBERS (FROM RECORD HISTORY)
+// 4. FETCH LIVE & HISTORY FROM SETLIVE API
+// ==========================================
+function extractLiveFields(payload) {
+  const root = payload?.data && typeof payload.data === "object" && !Array.isArray(payload.data)
+    ? payload.data
+    : payload || {};
+
+  const liveCandidate =
+    root.live ?? root.twod ?? root.result ?? root.current ?? root.value ?? null;
+
+  const r1201Candidate =
+    root.result_1201 ?? root.twod_1201 ?? root["12:01"] ?? root["12:00"] ?? root.morning ?? null;
+
+  const r1630Candidate =
+    root.result_1630 ?? root.twod_1630 ?? root["4:30"] ?? root["16:30"] ?? root.evening ?? null;
+
+  const dateCandidate =
+    root.date ?? root.updated_date ?? new Date().toISOString().slice(0, 10);
+
+  const timeCandidate =
+    root.updated_at ?? root.time ?? root.timestamp ?? new Date().toTimeString().slice(0, 8);
+
+  return {
+    live: normalize2D(liveCandidate) || "--",
+    date: /^\d{4}-\d{2}-\d{2}$/.test(String(dateCandidate))
+      ? String(dateCandidate)
+      : new Date().toISOString().slice(0, 10),
+    updatedAt: String(timeCandidate),
+    res1201: normalize2D(r1201Candidate) || "--",
+    res1630: normalize2D(r1630Candidate) || "--"
+  };
+}
+
+function ingestHistoryArray(payload) {
+  const arr = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.data)
+      ? payload.data
+      : Array.isArray(payload?.results)
+        ? payload.results
+        : Array.isArray(payload?.history)
+          ? payload.history
+          : [];
+
+  let changed = false;
+
+  for (const item of arr) {
+    if (!item || typeof item !== "object") continue;
+    const itemDate = /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || ""))
+      ? String(item.date)
+      : null;
+    if (!itemDate) continue;
+
+    // Item ထဲမှာ session + result ပုံစံဖြစ်လျှင်
+    const sess = normalizeSession(item.session ?? item.time ?? item.round);
+    const singleNum = normalize2D(item.twod ?? item.result ?? item.num ?? item.value);
+    if (sess && singleNum) {
+      if (upsertRecord(itemDate, sess, singleNum)) changed = true;
+    }
+
+    // Item တစ်ခုတည်းမှာ 12:01 နဲ့ 4:30 နှစ်ခုလုံး ပါလျှင်
+    const n1201 = normalize2D(item.result_1201 ?? item.twod_1201 ?? item["12:01"] ?? item["12:00"]);
+    const n1630 = normalize2D(item.result_1630 ?? item.twod_1630 ?? item["4:30"] ?? item["16:30"]);
+    if (n1201 && upsertRecord(itemDate, "12:01 PM", n1201)) changed = true;
+    if (n1630 && upsertRecord(itemDate, "4:30 PM", n1630)) changed = true;
+  }
+
+  return changed;
+}
+
+async function fetchSetLiveData() {
+  const badge = document.getElementById("live-badge");
+  const subStatus = document.getElementById("sub-status");
+
+  try {
+    badge.textContent = "SYNCING";
+    const headers = buildHeaders();
+
+    const [liveRes, histRes] = await Promise.allSettled([
+      fetch(`${LIVE_API_URL}?t=${Date.now()}`, { headers }),
+      fetch(`${HISTORY_API_URL}?t=${Date.now()}`, { headers })
+    ]);
+
+    let anySuccess = false;
+    let recordsChanged = false;
+
+    if (liveRes.status === "fulfilled" && liveRes.value.ok) {
+      const liveJson = await liveRes.value.json();
+      const parsedLive = extractLiveFields(liveJson);
+      currentLiveState = {
+        ...currentLiveState,
+        ...parsedLive
+      };
+      anySuccess = true;
+
+      if (parsedLive.res1201 !== "--") {
+        if (upsertRecord(parsedLive.date, "12:01 PM", parsedLive.res1201)) {
+          recordsChanged = true;
+        }
+      }
+      if (parsedLive.res1630 !== "--") {
+        if (upsertRecord(parsedLive.date, "4:30 PM", parsedLive.res1630)) {
+          recordsChanged = true;
+        }
+      }
+    }
+
+    if (histRes.status === "fulfilled" && histRes.value.ok) {
+      const histJson = await histRes.value.json();
+      if (ingestHistoryArray(histJson)) {
+        recordsChanged = true;
+      }
+      anySuccess = true;
+    }
+
+    // လက်ရှိနေ့အတွက် 12:01 / 4:30 မှတ်တမ်းထဲ ရှိပြီးသားဆိုရင် Live card မှာ ပြန်ပြပေးခြင်း
+    const r12 = records.find(r => r.date === currentLiveState.date && r.session === "12:01 PM");
+    const r16 = records.find(r => r.date === currentLiveState.date && r.session === "4:30 PM");
+    if (r12) currentLiveState.res1201 = r12.num;
+    if (r16) currentLiveState.res1630 = r16.num;
+
+    if (recordsChanged) {
+      saveRecords(records);
+    }
+
+    if (anySuccess) {
+      badge.textContent = "LIVE";
+      subStatus.textContent = `SetLive Connected (${currentLiveState.date})`;
+    } else {
+      badge.textContent = "AUTH/ERR";
+      subStatus.textContent = "API Key သို့မဟုတ် Network ကို စစ်ဆေးပါ";
+    }
+  } catch (err) {
+    badge.textContent = "OFFLINE";
+    subStatus.textContent = "SetLive API သို့ ချိတ်ဆက်၍ မရပါ";
+  }
+
+  renderAll();
+}
+
+// ==========================================
+// 5. HOT & COLD 5 NUMBERS (FROM SAVED RECORDS)
 // ==========================================
 function renderHotColdStats(allRecords) {
   const countPill = document.getElementById("record-count-pill");
   const statsContainer = document.getElementById("stats-content");
   countPill.textContent = `${allRecords.length} မှတ်တမ်း`;
 
-  // မှတ်တမ်း အရေအတွက် မပြည့်သေးလျှင် တွက်မပြသေးပါ
   if (allRecords.length < MIN_RECORDS_FOR_STATS) {
     const remaining = MIN_RECORDS_FOR_STATS - allRecords.length;
     statsContainer.innerHTML = `
       <div class="notice-box">
         မှတ်တမ်းများလာမှသာ အထွက်များ/နည်း ၅ ခုကို တွက်ချက်ပြသပေးပါမည်။<br/>
-        လက်ရှိ ${allRecords.length} ခုသာ ရှိသေးပြီး <strong>${remaining}</strong> ခု ထပ်လိုပါသည်။
+        လက်ရှိ မှတ်တမ်း <strong>${allRecords.length}</strong> ခုသာ ရှိသေးပြီး <strong>${remaining}</strong> ခု ထပ်လိုပါသည်။
       </div>
     `;
     return;
   }
 
-  // 00 - 99 အားလုံးကို 0 မှ စတင် ရေတွက်ခြင်း
   const freq = {};
   for (let i = 0; i < 100; i++) {
-    const key = String(i).padStart(2, "0");
-    freq[key] = 0;
+    freq[String(i).padStart(2, "0")] = 0;
   }
 
   for (const r of allRecords) {
-    const numKey = String(r.num || "").padStart(2, "0");
-    if (Object.prototype.hasOwnProperty.call(freq, numKey)) {
-      freq[numKey] += 1;
+    const valid = normalize2D(r.num);
+    if (valid && Object.prototype.hasOwnProperty.call(freq, valid)) {
+      freq[valid] += 1;
     }
   }
 
-  const entries = Object.entries(freq); // [ ["24", 5], ... ]
-
-  // အထွက်များဆုံး ၅ ခု (frequency များရာမှ နည်းရာသို့)
+  const entries = Object.entries(freq);
   const top5Hot = [...entries]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, 5);
 
-  // အထွက်အနည်းဆုံး ၅ ခု (frequency နည်းရာမှ များရာသို့)
   const top5Cold = [...entries]
     .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
     .slice(0, 5);
@@ -161,27 +334,14 @@ function renderHotColdStats(allRecords) {
 }
 
 // ==========================================
-// 5. LIVE DISPLAY & HISTORY FILTERING
+// 6. UI RENDERERS
 // ==========================================
 function updateLiveCard() {
-  const sorted = [...records].sort((a, b) => {
-    const keyA = `${a.date} ${a.session === "4:30 PM" ? "16:30" : "12:01"}`;
-    const keyB = `${b.date} ${b.session === "4:30 PM" ? "16:30" : "12:01"}`;
-    return keyB.localeCompare(keyA);
-  });
-
-  const latest = sorted[0];
-  const latestDate = latest ? latest.date : "";
-  const r1201 = sorted.find(x => x.date === latestDate && x.session === "12:01 PM");
-  const r1630 = sorted.find(x => x.date === latestDate && x.session === "4:30 PM");
-
-  document.getElementById("live-number").textContent = latest ? latest.num : "--";
-  document.getElementById("res-1201").textContent = r1201 ? r1201.num : "--";
-  document.getElementById("res-1630").textContent = r1630 ? r1630.num : "--";
+  document.getElementById("live-number").textContent = currentLiveState.live;
+  document.getElementById("res-1201").textContent = currentLiveState.res1201;
+  document.getElementById("res-1630").textContent = currentLiveState.res1630;
   document.getElementById("updated-time").textContent =
-    latest ? `နောက်ဆုံးရချိန်: ${latest.date} (${latest.session})` : "နောက်ဆုံးရချိန်: --";
-  document.getElementById("sub-status").textContent =
-    LIVE_API_URL ? "Live API Mode" : "Local History Mode";
+    `နောက်ဆုံးရချိန်: ${currentLiveState.date} ${currentLiveState.updatedAt}`;
 }
 
 function populateYearFilter() {
@@ -206,10 +366,14 @@ function renderHistory() {
     if (monthVal !== "ALL" && m !== monthVal) return false;
     if (dateVal && r.date !== dateVal) return false;
     return true;
-  }).sort((a, b) => b.date.localeCompare(a.date));
+  }).sort((a, b) => {
+    const keyA = `${a.date} ${a.session === "4:30 PM" ? "16:30" : "12:01"}`;
+    const keyB = `${b.date} ${b.session === "4:30 PM" ? "16:30" : "12:01"}`;
+    return keyB.localeCompare(keyA);
+  });
 
   if (filtered.length === 0) {
-    listEl.innerHTML = `<div class="subtext">ကိုက်ညီသော မှတ်တမ်း မရှိပါ။</div>`;
+    listEl.innerHTML = `<div class="subtext">API မှ မှတ်တမ်းတင်ထားသော ဂဏန်း မရှိသေးပါ။</div>`;
     return;
   }
 
@@ -223,9 +387,6 @@ function renderHistory() {
   `).join("");
 }
 
-// ==========================================
-// 6. DREAM LOOKUP
-// ==========================================
 function renderDreams(query = "") {
   const q = query.trim().toLowerCase();
   const listEl = document.getElementById("dream-results");
@@ -247,6 +408,13 @@ function renderDreams(query = "") {
   `).join("");
 }
 
+function renderAll() {
+  populateYearFilter();
+  updateLiveCard();
+  renderHotColdStats(records);
+  renderHistory();
+}
+
 // ==========================================
 // 7. EVENTS & INIT
 // ==========================================
@@ -260,24 +428,8 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
 });
 
 document.getElementById("refresh-btn").addEventListener("click", async () => {
-  if (LIVE_API_URL) {
-    try {
-      const res = await fetch(`${LIVE_API_URL}?t=${Date.now()}`);
-      if (res.ok) {
-        const apiData = await res.json();
-        if (Array.isArray(apiData.records)) {
-          records = apiData.records;
-          saveRecords(records);
-        }
-      }
-    } catch (_) {
-      // ignore offline error
-    }
-  }
-  updateLiveCard();
-  renderHotColdStats(records);
-  renderHistory();
-  showInterstitialAd("2D မှတ်တမ်းနှင့် တွက်ချက်မှုများကို အပ်ဒိတ်လုပ်ပြီးပါပြီ။");
+  await fetchSetLiveData();
+  showInterstitialAd("SetLive API မှ အချက်အလက်များကို အပ်ဒိတ်လုပ်ပြီးပါပြီ။");
 });
 
 document.getElementById("filter-year").addEventListener("change", renderHistory);
@@ -291,33 +443,20 @@ document.getElementById("clear-filter-btn").addEventListener("click", () => {
   renderHistory();
 });
 
-document.getElementById("add-record-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const date = document.getElementById("rec-date").value;
-  const session = document.getElementById("rec-session").value;
-  const num = document.getElementById("rec-num").value.trim();
-
-  if (!/^[0-9]{2}$/.test(num)) return;
-
-  records.push({ date, session, num });
-  saveRecords(records);
-
-  populateYearFilter();
-  updateLiveCard();
-  renderHotColdStats(records);
-  renderHistory();
-  document.getElementById("rec-num").value = "";
-});
+const manualForm = document.getElementById("add-record-form");
+if (manualForm) {
+  manualForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    alert("API မှ ရလာသော ဂဏန်းများကိုသာ မှတ်တမ်းတင်နိုင်ပါသည်။");
+  });
+}
 
 document.getElementById("dream-search").addEventListener("input", (e) => {
   renderDreams(e.target.value);
 });
 
 // Initial load
-document.getElementById("rec-date").value = new Date().toISOString().slice(0, 10);
-populateYearFilter();
-updateLiveCard();
-renderHotColdStats(records);
-renderHistory();
 renderDreams();
+fetchSetLiveData();
+setInterval(fetchSetLiveData, POLL_INTERVAL_MS);
 showBannerAd();
