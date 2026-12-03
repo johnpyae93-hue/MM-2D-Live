@@ -28,6 +28,16 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-17-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'package.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-17-
+
       - name: Install dependencies and sync Capacitor Android
         run: |
           npm install
@@ -39,7 +49,7 @@ jobs:
       - name: Integrate Start.io SDK and AndroidAds bridge
         run: |
           python3 - <<'EOF'
-          import os, re
+          import os
 
           APP_ID = "211322233"
           GRADLE_PATH = "android/app/build.gradle"
@@ -135,7 +145,6 @@ jobs:
               }}
           }}
           """
-          # Dedent cleanly
           lines = [line[12:] if line.startswith("            ") else line for line in java_code.splitlines()]
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
@@ -190,7 +199,14 @@ jobs:
       - name: Build Debug APK
         run: |
           cd android
-          ./gradlew assembleDebug
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt..."
+            if ./gradlew assembleDebug --no-daemon; then
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
