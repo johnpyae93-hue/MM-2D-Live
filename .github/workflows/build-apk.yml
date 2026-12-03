@@ -30,13 +30,118 @@ jobs:
 
       - name: Install dependencies and sync Capacitor Android
         run: |
-          if [ -f package.json ]; then
-            npm install
-            if [ ! -d android ]; then
-              npx cap add android || true
-            fi
-            npx cap sync android || true
+          npm install
+          if [ ! -d android ]; then
+            npm run cap:add:android
           fi
+          npm run cap:sync
+
+      - name: Integrate Start.io SDK and AndroidAds bridge
+        run: |
+          python3 - <<'EOF'
+          import os, re
+
+          APP_ID = "211322233"
+          GRADLE_PATH = "android/app/build.gradle"
+          MAIN_JAVA = "android/app/src/main/java/com/johnp/mm2dlive/MainActivity.java"
+
+          if os.path.exists(GRADLE_PATH):
+              with open(GRADLE_PATH, "r", encoding="utf-8") as f:
+                  g = f.read()
+              dep_line = "    implementation 'com.startapp:inapp-sdk:4.+'"
+              if "com.startapp:inapp-sdk" not in g:
+                  if "dependencies {" in g:
+                      g = g.replace("dependencies {", "dependencies {\n" + dep_line, 1)
+                  with open(GRADLE_PATH, "w", encoding="utf-8") as f:
+                      f.write(g)
+
+          java_code = f"""package com.johnp.mm2dlive;
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.ViewGroup;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import android.widget.FrameLayout;
+          import com.getcapacitor.BridgeActivity;
+          import com.startapp.sdk.adsbase.StartAppAd;
+          import com.startapp.sdk.adsbase.StartAppSDK;
+          import com.startapp.sdk.ads.banner.Banner;
+
+          public class MainActivity extends BridgeActivity {{
+              private FrameLayout bannerContainer;
+              private Banner startAppBanner;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+
+                  StartAppSDK.init(this, "{APP_ID}", false);
+                  StartAppAd.disableSplash();
+
+                  setupBannerContainer();
+
+                  WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                  if (webView != null) {{
+                      webView.getSettings().setJavaScriptEnabled(true);
+                      webView.addJavascriptInterface(new AndroidAdsBridge(), "AndroidAds");
+                  }}
+              }}
+
+              private void setupBannerContainer() {{
+                  ViewGroup root = findViewById(android.R.id.content);
+                  if (root == null) return;
+
+                  bannerContainer = new FrameLayout(this);
+                  FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT,
+                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                      Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+                  );
+                  params.bottomMargin = 16;
+                  bannerContainer.setBackgroundColor(Color.TRANSPARENT);
+                  root.addView(bannerContainer, params);
+              }}
+
+              public class AndroidAdsBridge {{
+                  @JavascriptInterface
+                  public void showInterstitial() {{
+                      runOnUiThread(() -> {{
+                          try {{
+                              StartAppAd.showAd(MainActivity.this);
+                          }} catch (Exception ignored) {{}}
+                      }});
+                  }}
+
+                  @JavascriptInterface
+                  public void showBanner() {{
+                      runOnUiThread(() -> {{
+                          try {{
+                              if (bannerContainer == null) setupBannerContainer();
+                              if (bannerContainer != null && startAppBanner == null) {{
+                                  startAppBanner = new Banner(MainActivity.this);
+                                  FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
+                                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                                      Gravity.CENTER
+                                  );
+                                  bannerContainer.removeAllViews();
+                                  bannerContainer.addView(startAppBanner, bParams);
+                              }}
+                          }} catch (Exception ignored) {{}}
+                      }});
+                  }}
+              }}
+          }}
+          """
+          # Dedent cleanly
+          lines = [line[12:] if line.startswith("            ") else line for line in java_code.splitlines()]
+          os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
+          with open(MAIN_JAVA, "w", encoding="utf-8") as f:
+              f.write("\n".join(lines).strip() + "\n")
+          print("Patched build.gradle and MainActivity.java with Start.io App ID:", APP_ID)
+          EOF
 
       - name: Apply root icon.png to Android mipmap folders
         if: hashFiles('icon.png') != ''
