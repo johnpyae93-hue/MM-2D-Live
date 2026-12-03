@@ -4,22 +4,7 @@
 const MIN_RECORDS_FOR_STATS = 10;
 const LIVE_API_URL = "https://api.thaistock2d.com/live";
 const POLL_INTERVAL_MS = 5000;
-const STORAGE_KEY = "mm_2d_thaistock_records_v2";
-
-// Live မှတ်တမ်းမရှိသေးချိန် အပတ်စဉ်ဘောင်/collapse layout ကို အခုစမ်းကြည့်ရန် true ထားပါ
-const SHOW_DEMO_HISTORY_IF_EMPTY = true;
-
-const DEMO_HISTORY_RECORDS = [
-  { date: "2026-12-03", session: "12:01 PM", num: "72" },
-  { date: "2026-12-02", session: "12:01 PM", num: "92" },
-  { date: "2026-12-02", session: "4:30 PM", num: "48" },
-  { date: "2026-12-01", session: "12:01 PM", num: "88" },
-  { date: "2026-12-01", session: "4:30 PM", num: "34" },
-  { date: "2026-11-27", session: "12:01 PM", num: "19" },
-  { date: "2026-11-27", session: "4:30 PM", num: "65" },
-  { date: "2026-11-26", session: "12:01 PM", num: "04" },
-  { date: "2026-11-26", session: "4:30 PM", num: "81" }
-];
+const STORAGE_KEY = "mm_2d_thaistock_live_only_v1";
 
 const DREAMS = [
   { keyword: "မြွေ", meaning: "မြွေကိုက် / မြွေတွေ့ / မြွေလိမ်", numbers: ["18", "56", "81"] },
@@ -188,7 +173,7 @@ function pickSessionFromArray(arr, hourPrefix) {
   if (!Array.isArray(arr)) return null;
   for (const item of arr) {
     if (!item || typeof item !== "object") continue;
-    const label = String(item.time ?? item.updated_at ?? item.session ?? "");
+    const label = String(item.time ?? item.updated_at ?? item.session ?? item.open_time ?? "");
     if (label.includes(hourPrefix)) {
       const n = normalize2D(item.twod ?? item.result ?? item.value ?? item["2d"]);
       if (n) return n;
@@ -220,10 +205,24 @@ function extractLiveFields(payload) {
         : [];
 
   const n1201 = normalize2D(
-    obj.result_1201 ?? obj.twod_1201 ?? obj["12:01"] ?? obj["12:00"] ?? pickSessionFromArray(list, "12:0")
+    obj.result_1201 ??
+      obj.twod_1201 ??
+      obj["12:01"] ??
+      obj["12:00"] ??
+      pickSessionFromArray(list, "12:01") ??
+      pickSessionFromArray(list, "12:00") ??
+      pickSessionFromArray(list, "12:0")
   );
+
   const n1630 = normalize2D(
-    obj.result_1630 ?? obj.twod_1630 ?? obj["4:30"] ?? obj["16:30"] ?? pickSessionFromArray(list, "16:3") ?? pickSessionFromArray(list, "4:3")
+    obj.result_1630 ??
+      obj.twod_1630 ??
+      obj["4:30"] ??
+      obj["16:30"] ??
+      pickSessionFromArray(list, "16:30") ??
+      pickSessionFromArray(list, "4:30") ??
+      pickSessionFromArray(list, "16:3") ??
+      pickSessionFromArray(list, "4:3")
   );
 
   const dateSource = String(obj.date ?? obj.updated_date ?? obj.server_time ?? payload?.server_time ?? "");
@@ -291,11 +290,6 @@ async function fetchLiveData() {
 // ==========================================
 // 6. STATS, WEEKLY HISTORY & DREAMS
 // ==========================================
-function getEffectiveHistoryRecords() {
-  if (records.length > 0) return records;
-  return SHOW_DEMO_HISTORY_IF_EMPTY ? DEMO_HISTORY_RECORDS : [];
-}
-
 function renderStats() {
   const pill = document.getElementById("record-count-pill");
   const container = document.getElementById("stats-content");
@@ -353,12 +347,11 @@ function renderHistory() {
   const listEl = document.getElementById("history-list");
   if (!listEl) return;
 
-  const sourceRecords = getEffectiveHistoryRecords();
   const yVal = document.getElementById("filter-year")?.value || "ALL";
   const mVal = document.getElementById("filter-month")?.value || "ALL";
   const dVal = document.getElementById("filter-date")?.value || "";
 
-  const filtered = sourceRecords.filter(r => {
+  const filtered = records.filter(r => {
     const [ry, rm] = r.date.split("-");
     if (yVal !== "ALL" && ry !== yVal) return false;
     if (mVal !== "ALL" && rm !== mVal) return false;
@@ -367,7 +360,7 @@ function renderHistory() {
   });
 
   if (!filtered.length) {
-    listEl.innerHTML = `<div class="subtext">မှတ်တမ်း မရှိသေးပါ။</div>`;
+    listEl.innerHTML = `<div class="subtext">Live မှတ်တမ်း မရှိသေးပါ။</div>`;
     return;
   }
 
@@ -467,8 +460,7 @@ function populateYears() {
   const yearSel = document.getElementById("filter-year");
   if (!yearSel) return;
   const currentVal = yearSel.value || "ALL";
-  const sourceRecords = getEffectiveHistoryRecords();
-  const years = new Set(sourceRecords.map(r => r.date.slice(0, 4)));
+  const years = new Set(records.map(r => r.date.slice(0, 4)));
   years.add(new Date().toISOString().slice(0, 4));
   const sorted = [...years].sort((a, b) => b.localeCompare(a));
   yearSel.innerHTML =
