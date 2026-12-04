@@ -111,7 +111,7 @@ jobs:
           import android.webkit.WebView;
           import android.widget.FrameLayout;
           import com.getcapacitor.BridgeActivity;
-          import com.startapp.sdk.ads.banner.BannerStandard;
+          import com.startapp.sdk.ads.banner.Banner;
           import com.startapp.sdk.adsbase.Ad;
           import com.startapp.sdk.adsbase.StartAppAd;
           import com.startapp.sdk.adsbase.StartAppSDK;
@@ -120,7 +120,7 @@ jobs:
 
           public class MainActivity extends BridgeActivity {{
               private FrameLayout bannerContainer;
-              private BannerStandard startAppBanner;
+              private Banner startAppBanner;
               private StartAppAd interstitialAd;
               private boolean dreamGateActive = false;
               private boolean dreamGateCompleted = false;
@@ -284,7 +284,7 @@ jobs:
                               if (bannerContainer == null) return;
 
                               if (startAppBanner == null) {{
-                                  startAppBanner = new BannerStandard(MainActivity.this);
+                                  startAppBanner = new Banner(MainActivity.this);
                                   FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
                                       FrameLayout.LayoutParams.MATCH_PARENT,
                                       FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -316,7 +316,7 @@ jobs:
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
               f.write("\n".join(lines).strip() + "\n")
-          print("Patched Dream ad gate + BannerStandard + LIVE mode in MainActivity.java")
+          print("Patched Dream ad gate + Banner + LIVE mode in MainActivity.java")
           EOF
 
       - name: Apply root icon.png to Android mipmap folders
