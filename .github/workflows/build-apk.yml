@@ -105,22 +105,27 @@ jobs:
           import android.os.Handler;
           import android.os.Looper;
           import android.view.Gravity;
+          import android.view.View;
           import android.view.ViewGroup;
           import android.webkit.JavascriptInterface;
           import android.webkit.WebView;
           import android.widget.FrameLayout;
           import com.getcapacitor.BridgeActivity;
-          import com.startapp.sdk.ads.banner.Banner;
+          import com.startapp.sdk.ads.banner.BannerStandard;
+          import com.startapp.sdk.adsbase.Ad;
           import com.startapp.sdk.adsbase.StartAppAd;
           import com.startapp.sdk.adsbase.StartAppSDK;
+          import com.startapp.sdk.adsbase.adlisteners.AdDisplayListener;
           import com.startapp.sdk.adsbase.adlisteners.AdEventListener;
 
           public class MainActivity extends BridgeActivity {{
               private FrameLayout bannerContainer;
-              private Banner startAppBanner;
+              private BannerStandard startAppBanner;
               private StartAppAd interstitialAd;
-              private boolean pendingInterstitial = false;
+              private boolean dreamGateActive = false;
+              private boolean dreamGateCompleted = false;
               private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private Runnable dreamTimeoutRunnable;
 
               @Override
               public void onCreate(Bundle savedInstanceState) {{
@@ -142,19 +147,75 @@ jobs:
                   try {{
                       interstitialAd.loadAd(new AdEventListener() {{
                           @Override
-                          public void onReceiveAd(com.startapp.sdk.adsbase.Ad ad) {{
-                              if (pendingInterstitial) {{
-                                  pendingInterstitial = false;
-                                  interstitialAd.showAd();
+                          public void onReceiveAd(Ad ad) {{
+                              if (dreamGateActive && !dreamGateCompleted) {{
+                                  showDreamInterstitialNow();
                               }}
                           }}
 
                           @Override
-                          public void onFailedToReceiveAd(com.startapp.sdk.adsbase.Ad ad) {{
-                              pendingInterstitial = false;
+                          public void onFailedToReceiveAd(Ad ad) {{
+                              if (dreamGateActive && !dreamGateCompleted) {{
+                                  completeDreamGate();
+                              }}
                           }}
                       }});
                   }} catch (Exception ignored) {{}}
+              }}
+
+              private void showDreamInterstitialNow() {{
+                  cancelDreamTimeout();
+                  try {{
+                      if (interstitialAd != null && interstitialAd.isReady()) {{
+                          interstitialAd.showAd(new AdDisplayListener() {{
+                              @Override
+                              public void adHidden(Ad ad) {{
+                                  completeDreamGate();
+                                  preloadInterstitial();
+                              }}
+
+                              @Override
+                              public void adDisplayed(Ad ad) {{}}
+
+                              @Override
+                              public void adClicked(Ad ad) {{}}
+
+                              @Override
+                              public void adNotDisplayed(Ad ad) {{
+                                  completeDreamGate();
+                                  preloadInterstitial();
+                              }}
+                          }});
+                      }} else {{
+                          completeDreamGate();
+                          preloadInterstitial();
+                      }}
+                  }} catch (Exception ignored) {{
+                      completeDreamGate();
+                  }}
+              }}
+
+              private void cancelDreamTimeout() {{
+                  if (dreamTimeoutRunnable != null) {{
+                      mainHandler.removeCallbacks(dreamTimeoutRunnable);
+                      dreamTimeoutRunnable = null;
+                  }}
+              }}
+
+              private void completeDreamGate() {{
+                  if (dreamGateCompleted) return;
+                  dreamGateCompleted = true;
+                  dreamGateActive = false;
+                  cancelDreamTimeout();
+                  runOnUiThread(() -> {{
+                      WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                      if (webView != null) {{
+                          webView.evaluateJavascript(
+                              "if (typeof window.onDreamAdFinished === 'function') {{ window.onDreamAdFinished(); }}",
+                              null
+                          );
+                      }}
+                  }});
               }}
 
               private void attachAdsBridgeWhenReady(int attempt) {{
@@ -179,10 +240,28 @@ jobs:
                   );
                   params.bottomMargin = 16;
                   bannerContainer.setBackgroundColor(Color.TRANSPARENT);
+                  bannerContainer.setVisibility(View.GONE);
                   root.addView(bannerContainer, params);
               }}
 
               public class AndroidAdsBridge {{
+                  @JavascriptInterface
+                  public void openDreamWithAd() {{
+                      runOnUiThread(() -> {{
+                          dreamGateActive = true;
+                          dreamGateCompleted = false;
+                          cancelDreamTimeout();
+                          dreamTimeoutRunnable = () -> completeDreamGate();
+                          mainHandler.postDelayed(dreamTimeoutRunnable, 3500);
+
+                          if (interstitialAd != null && interstitialAd.isReady()) {{
+                              showDreamInterstitialNow();
+                          }} else {{
+                              preloadInterstitial();
+                          }}
+                      }});
+                  }}
+
                   @JavascriptInterface
                   public void showInterstitial() {{
                       runOnUiThread(() -> {{
@@ -191,7 +270,6 @@ jobs:
                                   interstitialAd.showAd();
                                   preloadInterstitial();
                               }} else {{
-                                  pendingInterstitial = true;
                                   preloadInterstitial();
                               }}
                           }} catch (Exception ignored) {{}}
@@ -203,20 +281,31 @@ jobs:
                       runOnUiThread(() -> {{
                           try {{
                               if (bannerContainer == null) setupBannerContainer();
-                              if (bannerContainer != null) {{
-                                  if (startAppBanner == null) {{
-                                      startAppBanner = new Banner(MainActivity.this);
-                                      FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
-                                          FrameLayout.LayoutParams.MATCH_PARENT,
-                                          FrameLayout.LayoutParams.WRAP_CONTENT,
-                                          Gravity.CENTER
-                                      );
-                                      bannerContainer.removeAllViews();
-                                      bannerContainer.addView(startAppBanner, bParams);
-                                  }}
-                                  startAppBanner.loadAd();
-                                  startAppBanner.showBanner();
+                              if (bannerContainer == null) return;
+
+                              if (startAppBanner == null) {{
+                                  startAppBanner = new BannerStandard(MainActivity.this);
+                                  FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(
+                                      FrameLayout.LayoutParams.MATCH_PARENT,
+                                      FrameLayout.LayoutParams.WRAP_CONTENT,
+                                      Gravity.CENTER
+                                  );
+                                  bannerContainer.removeAllViews();
+                                  bannerContainer.addView(startAppBanner, bParams);
                               }}
+
+                              startAppBanner.loadAd(new AdEventListener() {{
+                                  @Override
+                                  public void onReceiveAd(Ad ad) {{
+                                      bannerContainer.setVisibility(View.VISIBLE);
+                                      startAppBanner.setVisibility(View.VISIBLE);
+                                  }}
+
+                                  @Override
+                                  public void onFailedToReceiveAd(Ad ad) {{
+                                      bannerContainer.setVisibility(View.GONE);
+                                  }}
+                              }});
                           }} catch (Exception ignored) {{}}
                       }});
                   }}
@@ -227,7 +316,7 @@ jobs:
           os.makedirs(os.path.dirname(MAIN_JAVA), exist_ok=True)
           with open(MAIN_JAVA, "w", encoding="utf-8") as f:
               f.write("\n".join(lines).strip() + "\n")
-          print("Patched Start.io LIVE mode + preload + banner in MainActivity.java with App ID:", APP_ID)
+          print("Patched Dream ad gate + BannerStandard + LIVE mode in MainActivity.java")
           EOF
 
       - name: Apply root icon.png to Android mipmap folders
