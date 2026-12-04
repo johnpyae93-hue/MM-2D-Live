@@ -240,7 +240,6 @@ jobs:
                   );
                   params.bottomMargin = 16;
                   bannerContainer.setBackgroundColor(Color.TRANSPARENT);
-                  bannerContainer.setVisibility(View.GONE);
                   root.addView(bannerContainer, params);
               }}
 
@@ -294,18 +293,10 @@ jobs:
                                   bannerContainer.addView(startAppBanner, bParams);
                               }}
 
-                              startAppBanner.loadAd(new AdEventListener() {{
-                                  @Override
-                                  public void onReceiveAd(Ad ad) {{
-                                      bannerContainer.setVisibility(View.VISIBLE);
-                                      startAppBanner.setVisibility(View.VISIBLE);
-                                  }}
-
-                                  @Override
-                                  public void onFailedToReceiveAd(Ad ad) {{
-                                      bannerContainer.setVisibility(View.GONE);
-                                  }}
-                              }});
+                              bannerContainer.setVisibility(View.VISIBLE);
+                              startAppBanner.setVisibility(View.VISIBLE);
+                              startAppBanner.loadAd();
+                              startAppBanner.showBanner();
                           }} catch (Exception ignored) {{}}
                       }});
                   }}
