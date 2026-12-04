@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Signed Release APK
 
 on:
   push:
@@ -82,7 +82,7 @@ jobs:
               g = re.sub(r"minSdkVersion\s+\d+", "minSdkVersion 23", g)
               g = re.sub(r"compileSdk\s+\d+", "compileSdk 36", g)
               g = re.sub(r"compileSdkVersion\s+\d+", "compileSdkVersion 36", g)
-              dep_line = "    implementation 'com.startapp:inapp-sdk:5.+'"
+              dep_line = "    implementation 'com.startapp:inapp-sdk:5.5.2'"
               if "com.startapp:inapp-sdk" not in g:
                   if "dependencies {" in g:
                       g = g.replace("dependencies {", "dependencies {\n" + dep_line, 1)
@@ -269,17 +269,13 @@ jobs:
               print("Copied icon.png directly to mipmap folders.")
           EOF
 
-      - name: Grant execute permission to gradlew
+      - name: Build Release APK
         run: |
           cd android
           chmod +x gradlew
-
-      - name: Build Debug APK
-        run: |
-          cd android
           for attempt in 1 2 3; do
-            echo "Gradle build attempt $attempt..."
-            if ./gradlew assembleDebug --no-daemon; then
+            echo "Gradle release build attempt $attempt..."
+            if ./gradlew assembleRelease --no-daemon; then
               exit 0
             fi
             if [ "$attempt" -eq 1 ]; then
@@ -290,8 +286,41 @@ jobs:
           done
           exit 1
 
-      - name: Upload Debug APK artifact
+      - name: Auto-generate or Decode Keystore and Sign Release APK
+        run: |
+          KS_PASS="123456"
+          KEY_ALIAS="mykey"
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release-key.jks
+          else
+            keytool -genkeypair \
+              -v \
+              -keystore release-key.jks \
+              -storetype JKS \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KS_PASS" \
+              -keypass "$KS_PASS" \
+              -dname "CN=John P, OU=MM2D, O=JohnP, L=Yangon, S=Yangon, C=MM"
+          fi
+
+          APK_PATH=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$APK_PATH" app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release-key.jks \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KS_PASS" \
+            --out app-release-signed.apk \
+            app-aligned.apk
+
+      - name: Upload Signed Release APK and Keystore
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MM-2D-Live-Release-APK
+          path: |
+            app-release-signed.apk
+            release-key.jks
