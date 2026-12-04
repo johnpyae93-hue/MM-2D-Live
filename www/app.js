@@ -117,6 +117,29 @@ function upsertRecord(dateStr, sessionLabel, numVal) {
 // ==========================================
 // 3. TABS
 // ==========================================
+let pendingDreamTabOpen = false;
+
+function activateTabDirectly(tabName) {
+  if (!tabName) return;
+  document.querySelectorAll(".tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-panel").forEach(p => {
+    p.classList.toggle("active", p.id === `tab-${tabName}`);
+  });
+  if (tabName === "dreams") {
+    const dreamInput = document.getElementById("dream-search");
+    renderDreams(dreamInput ? dreamInput.value : "");
+  }
+}
+
+window.onDreamAdFinished = function () {
+  if (pendingDreamTabOpen) {
+    pendingDreamTabOpen = false;
+    activateTabDirectly("dreams");
+  }
+};
+
 function initTabs() {
   document.addEventListener("click", e => {
     const btn = e.target.closest(".tab-btn");
@@ -124,12 +147,17 @@ function initTabs() {
     const tabName = btn.dataset.tab;
     if (!tabName) return;
 
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    if (tabName === "dreams") {
+      try {
+        if (window.AndroidAds && typeof window.AndroidAds.openDreamWithAd === "function") {
+          pendingDreamTabOpen = true;
+          window.AndroidAds.openDreamWithAd();
+          return;
+        }
+      } catch {}
+    }
 
-    btn.classList.add("active");
-    const panel = document.getElementById(`tab-${tabName}`);
-    if (panel) panel.classList.add("active");
+    activateTabDirectly(tabName);
   });
 }
 
