@@ -118,9 +118,14 @@ function upsertRecord(dateStr, sessionLabel, numVal) {
 // 3. TABS
 // ==========================================
 let pendingDreamTabOpen = false;
+let dreamFallbackTimer = null;
 
 function activateTabDirectly(tabName) {
   if (!tabName) return;
+  if (dreamFallbackTimer) {
+    clearTimeout(dreamFallbackTimer);
+    dreamFallbackTimer = null;
+  }
   document.querySelectorAll(".tab-btn").forEach(b => {
     b.classList.toggle("active", b.dataset.tab === tabName);
   });
@@ -151,6 +156,13 @@ function initTabs() {
       try {
         if (window.AndroidAds && typeof window.AndroidAds.openDreamWithAd === "function") {
           pendingDreamTabOpen = true;
+          if (dreamFallbackTimer) clearTimeout(dreamFallbackTimer);
+          dreamFallbackTimer = setTimeout(() => {
+            if (pendingDreamTabOpen) {
+              pendingDreamTabOpen = false;
+              activateTabDirectly("dreams");
+            }
+          }, 4000);
           window.AndroidAds.openDreamWithAd();
           return;
         }
