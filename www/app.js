@@ -82,19 +82,48 @@ function isValidDateStr(dateStr) {
   );
 }
 
+function isWeekendDate(dateStr) {
+  if (!isValidDateStr(dateStr)) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return day === 0 || day === 6;
+}
+
+function getMyanmarNowParts() {
+  const now = new Date();
+  const mmTime = new Date(now.getTime() + 6.5 * 60 * 60 * 1000);
+  const y = mmTime.getUTCFullYear();
+  const m = String(mmTime.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(mmTime.getUTCDate()).padStart(2, "0");
+  const hh = mmTime.getUTCHours();
+  const min = mmTime.getUTCMinutes();
+  const ss = String(mmTime.getUTCSeconds()).padStart(2, "0");
+  return {
+    dateStr: `${y}-${m}-${d}`,
+    timeStr: `${String(hh).padStart(2, "0")}:${String(min).padStart(2, "0")}:${ss}`,
+    minutesOfDay: hh * 60 + min
+  };
+}
+
+function sanitizeRecordList(list) {
+  if (!Array.isArray(list)) return [];
+  const nowParts = getMyanmarNowParts();
+  return list.filter(r => {
+    if (!r || !isValidDateStr(r.date)) return false;
+    if (isWeekendDate(r.date)) return false;
+    if (r.date > nowParts.dateStr) return false;
+    if (r.session !== "12:01 PM" && r.session !== "4:30 PM") return false;
+    if (normalize2D(r.num) === null) return false;
+    return true;
+  });
+}
+
 function loadRecords() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      r =>
-        r &&
-        isValidDateStr(r.date) &&
-        (r.session === "12:01 PM" || r.session === "4:30 PM") &&
-        normalize2D(r.num) !== null
-    );
+    return sanitizeRecordList(parsed);
   } catch {
     return [];
   }
@@ -102,15 +131,7 @@ function loadRecords() {
 
 function saveRecords(list) {
   try {
-    const cleaned = Array.isArray(list)
-      ? list.filter(
-          r =>
-            r &&
-            isValidDateStr(r.date) &&
-            (r.session === "12:01 PM" || r.session === "4:30 PM") &&
-            normalize2D(r.num) !== null
-        )
-      : [];
+    const cleaned = sanitizeRecordList(list);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
   } catch {}
 }
@@ -119,17 +140,30 @@ let records = loadRecords();
 saveRecords(records);
 
 const collapsedWeeks = {};
+const initNow = getMyanmarNowParts();
 let currentLiveState = {
   live: "--",
-  date: new Date().toISOString().slice(0, 10),
+  date: initNow.dateStr,
   updatedAt: "--:--:--",
   res1201: "--",
   res1630: "--"
 };
 
+function canRecordNow(dateStr, sessionLabel, nowParts) {
+  if (!isValidDateStr(dateStr) || isWeekendDate(dateStr)) return false;
+  if (dateStr > nowParts.dateStr) return false;
+  if (dateStr === nowParts.dateStr) {
+    if (sessionLabel === "12:01 PM" && nowParts.minutesOfDay < 12 * 60 + 1) return false;
+    if (sessionLabel === "4:30 PM" && nowParts.minutesOfDay < 16 * 60 + 30) return false;
+  }
+  return true;
+}
+
 function upsertRecord(dateStr, sessionLabel, numVal) {
   const cleanNum = normalize2D(numVal);
-  if (!isValidDateStr(dateStr) || !sessionLabel || !cleanNum) return false;
+  if (!isValidDateStr(dateStr) || isWeekendDate(dateStr) || !sessionLabel || !cleanNum) {
+    return false;
+  }
 
   const idx = records.findIndex(r => r.date === dateStr && r.session === sessionLabel);
   if (idx >= 0) {
@@ -239,12 +273,12 @@ function initAds() {
 // ==========================================
 // 5. LIVE DATA PARSER & FETCHER
 // ==========================================
-function pickSessionFromArray(arr, hourPrefix) {
+function pickExactSession(arr, targets) {
   if (!Array.isArray(arr)) return null;
   for (const item of arr) {
     if (!item || typeof item !== "object") continue;
-    const label = String(item.time ?? item.updated_at ?? item.session ?? item.open_time ?? "");
-    if (label.includes(hourPrefix)) {
+    const label = String(item.time ?? item.updated_at ?? item.session ?? item.open_time ?? "").trim();
+    if (targets.some(t => label === t || label.startsWith(t))) {
       const n = normalize2D(item.twod ?? item.result ?? item.value ?? item["2d"]);
       if (n) return n;
     }
@@ -252,7 +286,7 @@ function pickSessionFromArray(arr, hourPrefix) {
   return null;
 }
 
-function extractLiveFields(payload) {
+function extractLiveFields(payload, nowParts) {
   const obj =
     payload?.live && typeof payload.live === "object" && !Array.isArray(payload.live)
       ? payload.live
@@ -277,22 +311,13 @@ function extractLiveFields(payload) {
   const n1201 = normalize2D(
     obj.result_1201 ??
       obj.twod_1201 ??
-      obj["12:01"] ??
-      obj["12:00"] ??
-      pickSessionFromArray(list, "12:01") ??
-      pickSessionFromArray(list, "12:00") ??
-      pickSessionFromArray(list, "12:0")
+      pickExactSession(list, ["12:01", "12:00"])
   );
 
   const n1630 = normalize2D(
     obj.result_1630 ??
       obj.twod_1630 ??
-      obj["4:30"] ??
-      obj["16:30"] ??
-      pickSessionFromArray(list, "16:30") ??
-      pickSessionFromArray(list, "4:30") ??
-      pickSessionFromArray(list, "16:3") ??
-      pickSessionFromArray(list, "4:3")
+      pickExactSession(list, ["16:30", "4:30"])
   );
 
   const dateSource = String(obj.date ?? obj.updated_date ?? obj.server_time ?? payload?.server_time ?? "");
@@ -308,13 +333,15 @@ function extractLiveFields(payload) {
     date: dateStr,
     updatedAt: timeStr || "--:--:--",
     res1201: n1201 || null,
-    res1630: n1630 || null
+    res1630: n1630 || null,
+    nowParts
   };
 }
 
 async function fetchLiveData() {
   const badge = document.getElementById("live-badge");
   const subStatus = document.getElementById("sub-status");
+  const nowParts = getMyanmarNowParts();
 
   try {
     if (badge) badge.textContent = "SYNCING";
@@ -325,33 +352,38 @@ async function fetchLiveData() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
     const json = await resp.json();
-    const parsed = extractLiveFields(json);
+    const parsed = extractLiveFields(json, nowParts);
 
-    // Live API ကနေ date နဲ့ result မှန်မှန်ကန်ကန် မရရင် record မလုပ်ဘဲ ကျော်မယ်
-    const hasAnyResult = Boolean(parsed.date && (parsed.res1201 || parsed.res1630 || parsed.live !== "--"));
+    const validDate = parsed.date && !isWeekendDate(parsed.date) && parsed.date <= nowParts.dateStr;
+    const hasLiveOrSession = Boolean(
+      validDate && (parsed.live !== "--" || parsed.res1201 || parsed.res1630)
+    );
+
+    const allow1201 = validDate && parsed.res1201 && canRecordNow(parsed.date, "12:01 PM", nowParts);
+    const allow1630 = validDate && parsed.res1630 && canRecordNow(parsed.date, "4:30 PM", nowParts);
 
     currentLiveState = {
       ...currentLiveState,
-      live: parsed.live,
+      live: validDate ? parsed.live : "--",
       date: parsed.date || currentLiveState.date,
-      updatedAt: parsed.updatedAt,
-      res1201: parsed.res1201 || "--",
-      res1630: parsed.res1630 || "--"
+      updatedAt: validDate ? parsed.updatedAt : "--:--:--",
+      res1201: allow1201 ? parsed.res1201 : "--",
+      res1630: allow1630 ? parsed.res1630 : "--"
     };
 
-    if (hasAnyResult) {
+    if (hasLiveOrSession) {
       let changed = false;
-      if (parsed.res1201 && upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
+      if (allow1201 && upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
         changed = true;
       }
-      if (parsed.res1630 && upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
+      if (allow1630 && upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
         changed = true;
       }
 
       const r12 = records.find(r => r.date === parsed.date && r.session === "12:01 PM");
       const r16 = records.find(r => r.date === parsed.date && r.session === "4:30 PM");
-      currentLiveState.res1201 = r12 ? r12.num : (parsed.res1201 || "--");
-      currentLiveState.res1630 = r16 ? r16.num : (parsed.res1630 || "--");
+      currentLiveState.res1201 = r12 ? r12.num : (allow1201 ? parsed.res1201 : "--");
+      currentLiveState.res1630 = r16 ? r16.num : (allow1630 ? parsed.res1630 : "--");
 
       if (changed) saveRecords(records);
 
@@ -360,11 +392,11 @@ async function fetchLiveData() {
     } else {
       currentLiveState.res1201 = "--";
       currentLiveState.res1630 = "--";
-      if (badge) badge.textContent = "NO DATA";
+      if (badge) badge.textContent = "CLOSED";
       if (subStatus) {
         subStatus.textContent = parsed.date
-          ? `Live result မရှိသေးပါ (${parsed.date})`
-          : "Live result မရှိသေးပါ";
+          ? `ထီပိတ်ရက် / Result မရှိပါ (${parsed.date})`
+          : "Live result မရှိပါ";
       }
     }
   } catch {
@@ -439,7 +471,7 @@ function renderHistory() {
   const mVal = document.getElementById("filter-month")?.value || "ALL";
   const dVal = document.getElementById("filter-date")?.value || "";
 
-  const filtered = records.filter(r => {
+  const filtered = sanitizeRecordList(records).filter(r => {
     const [ry, rm] = r.date.split("-");
     if (yVal !== "ALL" && ry !== yVal) return false;
     if (mVal !== "ALL" && rm !== mVal) return false;
@@ -548,8 +580,7 @@ function populateYears() {
   const yearSel = document.getElementById("filter-year");
   if (!yearSel) return;
   const currentVal = yearSel.value || "ALL";
-  const years = new Set(records.map(r => r.date.slice(0, 4)));
-  years.add(new Date().toISOString().slice(0, 4));
+  const years = new Set(sanitizeRecordList(records).map(r => r.date.slice(0, 4)));
   const sorted = [...years].sort((a, b) => b.localeCompare(a));
   yearSel.innerHTML =
     `<option value="ALL">နှစ်အားလုံး</option>` +
