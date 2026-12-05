@@ -65,9 +65,21 @@ const DREAMS = [
 function normalize2D(val) {
   if (val === null || val === undefined) return null;
   const s = String(val).trim();
+  if (s === "" || s === "--" || s === "-" || s === "null" || s === "undefined") return null;
   if (/^[0-9]{2}$/.test(s)) return s;
   if (/^[0-9]$/.test(s)) return `0${s}`;
   return null;
+}
+
+function isValidDateStr(dateStr) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))) return false;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
 }
 
 function loadRecords() {
@@ -75,7 +87,14 @@ function loadRecords() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      r =>
+        r &&
+        isValidDateStr(r.date) &&
+        (r.session === "12:01 PM" || r.session === "4:30 PM") &&
+        normalize2D(r.num) !== null
+    );
   } catch {
     return [];
   }
@@ -83,11 +102,22 @@ function loadRecords() {
 
 function saveRecords(list) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    const cleaned = Array.isArray(list)
+      ? list.filter(
+          r =>
+            r &&
+            isValidDateStr(r.date) &&
+            (r.session === "12:01 PM" || r.session === "4:30 PM") &&
+            normalize2D(r.num) !== null
+        )
+      : [];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
   } catch {}
 }
 
 let records = loadRecords();
+saveRecords(records);
+
 const collapsedWeeks = {};
 let currentLiveState = {
   live: "--",
@@ -99,7 +129,7 @@ let currentLiveState = {
 
 function upsertRecord(dateStr, sessionLabel, numVal) {
   const cleanNum = normalize2D(numVal);
-  if (!dateStr || !sessionLabel || !cleanNum) return false;
+  if (!isValidDateStr(dateStr) || !sessionLabel || !cleanNum) return false;
 
   const idx = records.findIndex(r => r.date === dateStr && r.session === sessionLabel);
   if (idx >= 0) {
@@ -267,18 +297,18 @@ function extractLiveFields(payload) {
 
   const dateSource = String(obj.date ?? obj.updated_date ?? obj.server_time ?? payload?.server_time ?? "");
   const dateMatch = dateSource.match(/\d{4}-\d{2}-\d{2}/);
-  const dateStr = dateMatch ? dateMatch[0] : new Date().toISOString().slice(0, 10);
+  const dateStr = dateMatch && isValidDateStr(dateMatch[0]) ? dateMatch[0] : null;
 
   const timeSource = String(obj.time ?? obj.updated_at ?? obj.timestamp ?? payload?.server_time ?? "");
   const timeMatch = timeSource.match(/\d{2}:\d{2}:\d{2}/);
-  const timeStr = timeMatch ? timeMatch[0] : (timeSource.trim() || new Date().toTimeString().slice(0, 8));
+  const timeStr = timeMatch ? timeMatch[0] : (timeSource.trim() || "--:--:--");
 
   return {
     live: liveNum || "--",
     date: dateStr,
     updatedAt: timeStr || "--:--:--",
-    res1201: n1201 || "--",
-    res1630: n1630 || "--"
+    res1201: n1201 || null,
+    res1630: n1630 || null
   };
 }
 
@@ -297,28 +327,46 @@ async function fetchLiveData() {
     const json = await resp.json();
     const parsed = extractLiveFields(json);
 
+    // Live API ကနေ date နဲ့ result မှန်မှန်ကန်ကန် မရရင် record မလုပ်ဘဲ ကျော်မယ်
+    const hasAnyResult = Boolean(parsed.date && (parsed.res1201 || parsed.res1630 || parsed.live !== "--"));
+
     currentLiveState = {
       ...currentLiveState,
-      ...parsed
+      live: parsed.live,
+      date: parsed.date || currentLiveState.date,
+      updatedAt: parsed.updatedAt,
+      res1201: parsed.res1201 || "--",
+      res1630: parsed.res1630 || "--"
     };
 
-    let changed = false;
-    if (parsed.res1201 !== "--" && upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
-      changed = true;
+    if (hasAnyResult) {
+      let changed = false;
+      if (parsed.res1201 && upsertRecord(parsed.date, "12:01 PM", parsed.res1201)) {
+        changed = true;
+      }
+      if (parsed.res1630 && upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
+        changed = true;
+      }
+
+      const r12 = records.find(r => r.date === parsed.date && r.session === "12:01 PM");
+      const r16 = records.find(r => r.date === parsed.date && r.session === "4:30 PM");
+      currentLiveState.res1201 = r12 ? r12.num : (parsed.res1201 || "--");
+      currentLiveState.res1630 = r16 ? r16.num : (parsed.res1630 || "--");
+
+      if (changed) saveRecords(records);
+
+      if (badge) badge.textContent = "LIVE";
+      if (subStatus) subStatus.textContent = `ThaiStock2D Connected (${parsed.date})`;
+    } else {
+      currentLiveState.res1201 = "--";
+      currentLiveState.res1630 = "--";
+      if (badge) badge.textContent = "NO DATA";
+      if (subStatus) {
+        subStatus.textContent = parsed.date
+          ? `Live result မရှိသေးပါ (${parsed.date})`
+          : "Live result မရှိသေးပါ";
+      }
     }
-    if (parsed.res1630 !== "--" && upsertRecord(parsed.date, "4:30 PM", parsed.res1630)) {
-      changed = true;
-    }
-
-    const r12 = records.find(r => r.date === currentLiveState.date && r.session === "12:01 PM");
-    const r16 = records.find(r => r.date === currentLiveState.date && r.session === "4:30 PM");
-    if (r12) currentLiveState.res1201 = r12.num;
-    if (r16) currentLiveState.res1630 = r16.num;
-
-    if (changed) saveRecords(records);
-
-    if (badge) badge.textContent = "LIVE";
-    if (subStatus) subStatus.textContent = `ThaiStock2D Connected (${currentLiveState.date})`;
   } catch {
     if (badge) badge.textContent = "OFFLINE";
     if (subStatus) subStatus.textContent = "Live data ချိတ်ဆက်မှု မရပါ";
