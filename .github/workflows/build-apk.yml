@@ -359,9 +359,9 @@ jobs:
               exit 0
             fi
             if [ "$attempt" -eq 1 ]; then
-              sleep 45
-            elif [ "$attempt" -eq 2 ]; then
               sleep 90
+            elif [ "$attempt" -eq 2 ]; then
+              sleep 180
             fi
           done
           exit 1
